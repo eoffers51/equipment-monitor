@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Equipment Health Monitor: ESP-IDF **v6.0.2**, plain C, on an **ESP32-S3-DevKitC-1** clone (YD-ESP32-S3, serial on COM5). Vibration (GY-521 / MPU-6050) and temperature (BMP280) on one I2C bus, two buttons, four LEDs, a crash-surviving black box, watchdog self-monitoring and deep sleep. It's a Beetroot Academy learning project; the parent `D:\BeetrootAcademy\CLAUDE.md` rules (eoffers51 account, no personal data, which subagent does what) apply here too.
+Equipment Health Monitor: ESP-IDF **v6.1.1**, plain C, on an **ESP32-S3-DevKitC-1** clone (YD-ESP32-S3, serial on `/dev/ttyACM0`; COM5 on the old Windows machine). Vibration (GY-521 / MPU-6050) and temperature (BMP280) on one I2C bus, two buttons, four LEDs, a crash-surviving black box, watchdog self-monitoring and deep sleep. It's a Beetroot Academy learning project; the parent `D:\BeetrootAcademy\CLAUDE.md` rules (eoffers51 account, no personal data, which subagent does what) apply here too.
 
 - Spec: @TASK.md. Section numbers (§1 Measurement … §9 Timing) refer to it. Check every change against it.
 - Task list (T01..T18 + stretch, Verified result + control questions per task): @TASKS.md. Its hard-constraints list at the top can be quoted verbatim. Tasks go in order.
@@ -18,16 +18,16 @@ Equipment Health Monitor: ESP-IDF **v6.0.2**, plain C, on an **ESP32-S3-DevKitC-
 
 ## Build / flash
 
-`idf.py` is not on PATH, and shell state doesn't persist between tool calls. Prefix every `idf.py` command with the env activation in the same PowerShell call:
+The project moved to Linux on 2026-11-28 (IDF v6.1.1 installed with eim in `~/.espressif`). `idf.py` is not on PATH, and shell state doesn't persist between tool calls, so activate in the same bash call. The activation defines `idf.py` only as an alias, which a non-interactive shell ignores: put `$IDF_PATH/tools` on PATH instead.
 
-```powershell
-. C:\Espressif\tools\Microsoft.v6.0.2.PowerShell_profile.ps1 *> $null; idf.py build
+```bash
+source ~/.espressif/tools/activate_idf_v6.1.1.sh >/dev/null 2>&1; export PATH=$IDF_PATH/tools:$PATH; idf.py build
 ```
 
-- Activating also puts Espressif's `cmake`/`ninja` ahead of the STM32CubeCLT ones on PATH; never build without it.
+- Never build without the activation (it selects Espressif's `cmake`/`ninja` and the venv Python).
 - `sdkconfig` is gitignored. If it's missing, run `idf.py set-target esp32s3` first. Project defaults belong in `sdkconfig.defaults`, which T02 creates (`CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y`, `CONFIG_FREERTOS_HZ=1000`, PSRAM off) and T14 extends (`CONFIG_ESP_TASK_WDT_TIMEOUT_S=1`, `CONFIG_ESP_TASK_WDT_PANIC=y`, idle-task checks off). Until then the generated `sdkconfig` still says 2 MB flash and HZ=100.
-- Flash with `idf.py -p COM5 flash` or `/build-flash`. **Never run `idf.py monitor`** (interactive, hangs the tool). Ask the user to run it, or have `build-ops` capture a timed serial log.
-- The installed IDF is v6.0.2, but the `esp-idf-source` skill reads the v6.1 source. Before using an API it shows, confirm it exists in `C:\esp\v6.0.2\esp-idf`.
+- Flash with `idf.py -p /dev/ttyACM0 flash` or `/build-flash`. **Never run `idf.py monitor`** (interactive, hangs the tool). Ask the user to run it, or capture a timed serial log with pyserial (or `build-ops`). **Opening `/dev/ttyACM0` resets the board** (POWERON), so start a capture only after the user has placed the board, and skip the first ~1.5 s of uptime.
+- The installed IDF is v6.1.1, and the `esp-idf-source` skill reads the v6.1 source. Before using an API it shows, still confirm it exists in `~/.espressif/v6.1.1/esp-idf`.
 - `.devcontainer/` pulls `espressif/idf:latest` (unpinned) and is for QEMU only, not the normal build.
 
 ## Layout: clean architecture
@@ -36,8 +36,8 @@ Follow the `esp-idf-clean-arch` skill: `components/` with explicit `REQUIRES`/`P
 
 - **One HAL component** (`components/board_hal`) wraps every peripheral: it is the only place for `driver/*`, `i2c_master`, `gptimer`, `ledc`, `rtc_io`, `esp_sleep`, `esp_timer`, `esp_task_wdt`, `esp_system` and `esp_attr`. Sensor drivers (`mpu6050`, `bmp280`) talk to the bus only through `hal_i2c.h`, may wait with `hal_time.h` (`hal_time_delay_ms`, ADR-006 amendment 2026-11-10) and may use `esp_err.h` / `esp_log.h`. `main/` (the sampler and control tasks) may use FreeRTOS, `esp_log` and `esp_err` as glue, nothing lower. See ADR-006.
 - **Logic components are hardware-free**: `bmp280_calc`, `analysis` (RMS, thresholds, hysteresis, qualification), `button_decoder`, `monitor_fsm`, `indicator` and `blackbox` contain no `esp_*`, FreeRTOS or `driver/` includes and no `ESP_LOG*`. They take plain values and return results/actions, so they compile with any C11 compiler. The black-box CRC is hand-written for the same reason (no `esp_rom_crc`).
-- v6.0.2 API notes: use `esp_sleep_enable_ext1_wakeup_io()` and `esp_sleep_get_wakeup_causes()`; the older singular forms are deprecated. Task-watchdog culprit capture goes through `esp_task_wdt_isr_user_handler()`.
-- Host tests for the logic go in `host_test/` as a standalone CMake project with Unity from `$IDF_PATH/components/unity`, built with the MinGW gcc in `C:\CTOOLS\mingw32\bin` (run via `/host-test`). Copy the pattern from `..\Lesson_1_3_Blink\host_test\` (`run_tests.ps1`, `fakes/`). Code must compile cleanly with `-Wall -Wextra -Werror -std=c11`.
+- API notes (checked in v6.0.2, still present in v6.1.1): use `esp_sleep_enable_ext1_wakeup_io()` and `esp_sleep_get_wakeup_causes()`; the older singular forms are deprecated. Task-watchdog culprit capture goes through `esp_task_wdt_isr_user_handler()`.
+- Host tests for the logic go in `host_test/` as a standalone CMake project with Unity from `$IDF_PATH/components/unity`, built with gcc (run via `/host-test`). On Windows that was the MinGW gcc in `C:\CTOOLS\mingw32\bin` via `run_tests.ps1`; on Linux use `/usr/bin/gcc` (a bash runner does not exist yet: add one when host tests next change). Copy the pattern from `../Lesson_1_3_Blink/host_test/` (`fakes/`). Code must compile cleanly with `-Wall -Wextra -Werror -std=c11`.
 
 ## Spec invariants (easy to get wrong; see @TASK.md for the full text)
 
@@ -54,8 +54,8 @@ Follow the `esp-idf-clean-arch` skill: `components/` with explicit `REQUIRES`/`P
 - Formatting follows `.clang-format` (ESP-IDF style: 4 spaces, 120 columns, function braces on their own line). A hook applies it after every edit of a `.c`/`.h` file.
 - Lint with clang-tidy (`.clang-tidy`, esp-clang). It only works on a **clang-toolchain build in a separate dir**, not on the normal GCC `build/`, and `--run-clang-tidy-options` must be given or `pyclang` substitutes its own check list for `.clang-tidy`:
 
-  ```powershell
-  . C:\Espressif\tools\Microsoft.v6.0.2.PowerShell_profile.ps1 *> $null; idf.py -B build_clang -D IDF_TOOLCHAIN=clang build; idf.py -B build_clang clang-check --run-clang-tidy-options "-quiet"
+  ```bash
+  source ~/.espressif/tools/activate_idf_v6.1.1.sh >/dev/null 2>&1; export PATH=$IDF_PATH/tools:$PATH; idf.py -B build_clang -D IDF_TOOLCHAIN=clang build; idf.py -B build_clang clang-check --run-clang-tidy-options "-quiet"
   ```
 
   Findings land in `warnings.txt` (gitignored). Run it before closing a task that added or changed C code, and fix what it reports rather than adding `// NOLINT`. `build_clang/` is lint-only; flash from `build/`.

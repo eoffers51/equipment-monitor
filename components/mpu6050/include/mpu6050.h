@@ -1,0 +1,73 @@
+#pragma once
+
+/*
+ * mpu6050: register-level driver for the InvenSense MPU-6050 on the GY-521 module (T06, ADR-006).
+ * Identify, reset and wake the chip (mpu6050_init), set its sample rate, filter and range
+ * (mpu6050_configure), read the four setup registers back for the log (mpu6050_read_setup) and
+ * read one accelerometer sample (mpu6050_read_accel).
+ * The chip is reached only through hal_i2c. The driver never logs: it returns an esp_err_t and
+ * main/ decides what to print or count. Register names and numbers: "MPU-6000 and MPU-6050
+ * Register Map and Descriptions", rev 4.2.
+ */
+
+#include <stdint.h>
+
+#include "esp_err.h"
+#include "hal_i2c.h"
+
+/* Returned when the chip answered but holds other values than were written. Same code and same
+ * reason as BMP280_ERR_READBACK: hal_i2c never returns it, so it cannot be mistaken for a NACK
+ * (ESP_ERR_INVALID_RESPONSE) or a stuck bus (ESP_ERR_TIMEOUT). */
+#define MPU6050_ERR_READBACK ESP_ERR_NOT_FINISHED
+
+/* DLPF_CFG codes for CONFIG (register 26) bits 2:0. Named after the accelerometer bandwidth.
+ * Only the one this project uses is defined; the register map's table lists the rest. */
+#define MPU6050_DLPF_184HZ 0x01U
+
+/* AFS_SEL codes for ACCEL_CONFIG (register 28) bits 4:3: the accelerometer full-scale range. */
+#define MPU6050_ACCEL_2G 0x00U
+#define MPU6050_ACCEL_4G 0x01U
+#define MPU6050_ACCEL_8G 0x02U
+#define MPU6050_ACCEL_16G 0x03U
+
+/* Counts per g at +-2 g (MPU6050_ACCEL_2G): the int16 range spread over 4 g. Register map,
+ * ACCEL_CONFIG / ACCEL_XOUT: AFS_SEL = 0 -> 16384 LSB/g. */
+#define MPU6050_COUNTS_PER_G_2G 16384
+
+/* The four setup registers as the chip holds them, for the log and for checks. */
+typedef struct {
+    uint8_t pwr_mgmt_1;   /* register 107 (0x6B) */
+    uint8_t config;       /* register 26 (0x1A) */
+    uint8_t smplrt_div;   /* register 25 (0x19) */
+    uint8_t accel_config; /* register 28 (0x1C) */
+} mpu6050_setup_t;
+
+/** Check that `dev` is an MPU-6050 (WHO_AM_I = 0x68), reset it, wait 100 ms, then wake it with
+ *  the X-gyro PLL as its clock (PWR_MGMT_1 = 0x01) and read that back.
+ *  `*out_who_am_i` gets the ID whenever the ID read worked, also when the ID is wrong, so the
+ *  caller can log what answered.
+ *  Returns ESP_OK; ESP_ERR_INVALID_ARG for a NULL `out_who_am_i`; ESP_ERR_NOT_SUPPORTED for any
+ *  other ID (nothing is written to that chip); MPU6050_ERR_READBACK if PWR_MGMT_1 does not read
+ *  back 0x01; otherwise the hal_i2c error.
+ *  Blocks for about 100 ms while other tasks run. Boot only, from a task, never from an ISR. */
+esp_err_t mpu6050_init(hal_i2c_dev_t dev, uint8_t *out_who_am_i);
+
+/** Set the digital low-pass filter (`dlpf_cfg`: MPU6050_DLPF_*), the sample-rate divider
+ *  (`smplrt_div`: sample rate = gyro output rate / (1 + smplrt_div)) and the accelerometer range
+ *  (`accel_fs`: MPU6050_ACCEL_*), then read all three back.
+ *  Call after mpu6050_init(). Self-test and the FSYNC input stay off.
+ *  Returns ESP_OK; ESP_ERR_INVALID_ARG for a code that is not one of the defines above (nothing
+ *  is written then); MPU6050_ERR_READBACK if a register reads back different; otherwise the
+ *  hal_i2c error. Task context only, never from an ISR. */
+esp_err_t mpu6050_configure(hal_i2c_dev_t dev, uint8_t dlpf_cfg, uint8_t smplrt_div, uint8_t accel_fs);
+
+/** Register dump helper: read PWR_MGMT_1, CONFIG, SMPLRT_DIV and ACCEL_CONFIG into `*out`.
+ *  Returns ESP_OK; ESP_ERR_INVALID_ARG for a NULL `out`; otherwise the hal_i2c error.
+ *  Task context only, never from an ISR. */
+esp_err_t mpu6050_read_setup(hal_i2c_dev_t dev, mpu6050_setup_t *out);
+
+/** Read one accelerometer sample (registers 59..64, 0x3B..0x40) in one 6-byte transfer.
+ *  Raw counts: at ±2 g, 1 g is 16384 counts.
+ *  Returns ESP_OK; ESP_ERR_INVALID_ARG if any output is NULL; otherwise the hal_i2c error, and the
+ *  outputs are left unchanged. Task context only, never from an ISR. */
+esp_err_t mpu6050_read_accel(hal_i2c_dev_t dev, int16_t *out_x, int16_t *out_y, int16_t *out_z);

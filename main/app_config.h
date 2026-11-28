@@ -42,11 +42,6 @@ _Static_assert((APP_SAMPLE_RATE_HZ * APP_WINDOW_MS) % 1000U == 0U, "window must 
 _Static_assert(APP_I2C_SCAN_FIRST_ADDR <= APP_I2C_SCAN_LAST_ADDR && APP_I2C_SCAN_LAST_ADDR <= 0x7FU,
                "scan range must be a valid 7-bit address range");
 
-/* T04 bring-up: the MPU-6050 identity register, read after the boot scan to prove register reads
- * work. Datasheet value: WHO_AM_I reads 0x68. It moves into the mpu6050 driver in T06; the
- * BMP280 ID register already moved into the bmp280 driver (T05). */
-#define APP_I2C_REG_MPU6050_WHO_AM_I 0x75U
-
 /* T05 temporary temperature task (temp_rate_task in main.c); the T07 sampler task replaces it.
  * Period: one raw temperature read every 6 ms. With CONFIG_FREERTOS_HZ=1000 that is exactly 6 ticks.
  * Stack in BYTES: ESP-IDF's xTaskCreate takes bytes, not words like vanilla FreeRTOS
@@ -57,6 +52,23 @@ _Static_assert(APP_I2C_SCAN_FIRST_ADDR <= APP_I2C_SCAN_LAST_ADDR && APP_I2C_SCAN
 #define APP_TEMP_TASK_PERIOD_MS 6U
 #define APP_TEMP_TASK_STACK_BYTES 3072U
 #define APP_TEMP_TASK_PRIO 2U
+
+/* T06 step 3, TEMPORARY: the accelerometer is polled at 10 Hz from the app_main loop (polling is
+ * allowed only in this bring-up task; T07 replaces it with the data-ready interrupt at 1 kHz).
+ * The chip still makes 1000 samples per second; this only picks one in every 100 for the log. */
+#define APP_MPU_POLL_PERIOD_MS 100U
+
+/* T06: zero-g offsets of THIS GY-521's accelerometer, in raw counts at +-2 g, subtracted before
+ * the magnitude. Measured 2026-11-28 with a two-point test per axis (board flat / chip down, and
+ * the four edges): offset = (reading with the axis up + reading with the axis down) / 2.
+ *   x: (16956 + -15750) / 2 = +603   (+0.037 g)
+ *   y: (16278 + -16437) / 2 =  -80   (-0.005 g, rounded from -79.5)
+ *   z: (19200 + -14118) / 2 = +2541  (+0.155 g; datasheet typical is +-80 mg, so this chip is off)
+ * Sensitivity from the same readings, (up - down) / 2: 16353 / 16358 / 16659 counts/g, all within
+ * 2 % of 16384, so only the offsets are corrected. A different module needs its own numbers. */
+#define APP_MPU_OFFSET_X 603
+#define APP_MPU_OFFSET_Y (-80)
+#define APP_MPU_OFFSET_Z 2541
 
 /* Period of the app_main loop. Timing inside the loop comes from the µs clock, not from
  * counting loops, so this only sets how quickly a change is noticed (at most this late). */

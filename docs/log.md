@@ -206,3 +206,74 @@ So 166 Hz is far more than the signal needs. Reading faster than the ODR gives t
 **3. Why does the BMP280 have no data-ready pin, and what does that mean for how the sampler task will read it later?**
 The BMP280 (and my BME280) was designed for phones and wearables, where pin count and power matter most, and for weather/altitude signals that change slowly (CQ2: about 0.0016 °C per sample). So Bosch lets the host decide the timing instead of signalling with an interrupt. Reading at any moment is safe, because a burst read gets one complete measurement.
 For the sampler this means the task **polls on a timer**: it does not know when a new measurement is ready. The two clocks (task 6 ms, sensor ≈ 6 ms) are independent, so **some reads repeat** the old value (or a new one is skipped). That is acceptable for temperature. The MPU-6050 is different: it has an **INT pin** (GPIO10) that says exactly when each new sample is ready, so the 1 kHz vibration path **uses the interrupt** (T07, §1) and never repeats or misses a sample without counting it.
+
+## T06 MPU-6050: wake, 1 kHz config, gravity check (2026-11-28)
+
+### Results
+
+Toolchain: moved to Linux, ESP-IDF **v6.1.1**, board on `/dev/ttyACM0`.
+
+Boot log: `mpu6050: who_am_i=0x68`, then read back `pwr_mgmt_1=0x01 config=0x01 smplrt_div=0x00 accel_config=0x00` (PLL with X gyro, DLPF_CFG 1, divider 0 → 1 kHz, ±2 g).
+
+**Raw readings, six positions** (median of 2–3 s at rest, 10 Hz poll):
+
+| Position | x | y | z | mag (raw) |
+|---|---|---|---|---|
+| flat, chip up | ≈ +480 | ≈ −150 | +19200 | 1.17 g ❌ |
+| chip down | +432 | +988 | −14118 | 0.86 g ❌ |
+| edge +x | +16956 | +62 | +3646 | 1.059 g |
+| edge −x | −15750 | −123 | +1448 | 0.966 g |
+| edge +y | +826 | +16278 | +2621 | 1.007 g |
+| edge −y | +1154 | −16437 | +2314 | 1.016 g |
+
+Flip test: if z had a scale error (× 1.17), chip down would give −19170; with an offset (+2800) it would give −13584. Measured −14118, so it is an **offset**.
+
+**Two-point calibration** (offset = (up + down) / 2, sensitivity = (up − down) / 2):
+
+| Axis | Offset | Calculation | Sensitivity | Error |
+|---|---|---|---|---|
+| x | +603 (+0.037 g) | (16956 − 15750) / 2 | 16353 | −0.2 % |
+| y | −80 (−0.005 g) | (16278 − 16437) / 2 | 16358 | −0.2 % |
+| z | **+2541 (+0.155 g)** | (19200 − 14118) / 2 | 16659 | +1.7 % |
+
+The z offset is about twice the datasheet's typical ±80 mg. **Deviation:** the magnitude check passes only after subtracting the offsets in software (`APP_MPU_OFFSET_X/Y/Z` in `app_config.h`); the driver stays raw.
+
+**Corrected magnitude:**
+
+| Position | mag (median, range) | 1.00 ± 0.10 g |
+|---|---|---|
+| flat | 1.013 (1.003…1.023); corrected z ≈ 16600, \|x\| ≈ 40, \|y\| ≈ 100 | ✅ |
+| edge +x | 1.003 (0.998…1.008) | ✅ |
+| edge −x | 1.001 (0.991…1.010) | ✅ |
+| edge +y | 0.999 (0.996…1.003) | ✅ |
+| edge −y | 0.998 (0.995…1.003) | ✅ |
+
+Tap test: peak **1.474 g** (> 1.3 g ✅). About 8 taps in 9 s, but only 1 of 86 polled samples went above 1.3 g: polling at 10 Hz misses most short events, which is why T07 uses the data-ready interrupt.
+
+Lint: clang-tidy, 0 findings in project code (2 in IDF's FreeRTOS headers, `misc-header-include-cycle`).
+
+### Control questions
+
+**1. With DLPF_CFG = 1 the gyro output rate is 1 kHz; what would the sample rate have been with DLPF_CFG = 0 and SMPLRT_DIV = 0, and why does the accelerometer not care?**
+8 kHz. The accelerometer is always 1 kHz.
+
+| Quantity | Formula | Calculation | Result |
+|---|---|---|---|
+| sample rate | gyro output rate / (1 + SMPLRT_DIV) | 8 kHz / (1 + 0) | 8 kHz |
+| accelerometer output rate | fixed | | 1 kHz |
+
+At 8 kHz the same accelerometer sample would just be output about 8 times in a row: no new data, only 8× the reads and interrupts.
+
+**2. What is the LSB-per-g figure at ±2 g, and how does it change the overflow risk in the RMS calculation later?**
+16384 LSB/g (32768 / 2 g). The sum of squares doesn't fit in an int32:
+
+| Quantity | Formula | Calculation | Result |
+|---|---|---|---|
+| LSB per g | 32768 / 2 | | 16384 |
+| x² + y² + z², worst case | 3 × (−32768)² | 3 × 1 073 741 824 | 3 221 225 472 > INT32_MAX (2 147 483 647) |
+| 50-sample window at 1 g | 50 × 16384² | | 13 421 772 800 |
+
+The smallest range gives the most counts per g, so the biggest squares. The sums need `int64_t`.
+
+**3. Why choose the gyro PLL as the clock source when the project only uses the accelerometer in active mode?**
+The PLL is more stable than the internal oscillator. The 1 kHz samples are timed from this clock, so with an unstable clock the sample interval jitters and can break the §9 limit of 50 µs.

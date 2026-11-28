@@ -5,8 +5,7 @@
  * T03: sets up the four LEDs, all dark (blue on LEDC PWM at duty 0). Patterns come with the indicator (T12).
  * T04: starts the shared I2C bus (§1) and scans it for devices at boot.
  *      Both sensors are registered with the HAL, so a missing one counts as an I2C error.
- *      If the scan stops on a bus fault, the bus is reset once. After the scan the MPU-6050's WHO_AM_I is
- *      read (bring-up only: the ID check moves into the mpu6050 driver in T06).
+ *      If the scan stops on a bus fault, the bus is reset once.
  *      T04 also rescanned every 5 s; that bring-up rescan ended in T05: 112 probes keep the bus busy for
  *      milliseconds, and from T05 on a task reads the bus every few ms.
  * T05: at boot the bmp280 driver identifies and resets the temperature sensor and reads its
@@ -16,9 +15,17 @@
  *      If all of that worked, a TEMPORARY task (temp_rate_task) reads the raw temperature every
  *      APP_TEMP_TASK_PERIOD_MS and once a second logs the temperature and how many reads worked.
  *      The T07 sampler task replaces it.
+ * T06: at boot the mpu6050 driver identifies, resets and wakes the accelerometer, then sets it up
+ *      for 1 kHz at +-2 g; the four setup registers are logged as read back from the chip.
+ *      (The T04 bring-up WHO_AM_I read in i2c_check() went into the driver.)
+ *      TEMPORARY (step 3): if that worked, the app_main loop polls the accelerometer every
+ *      APP_MPU_POLL_PERIOD_MS and logs x, y, z raw, then corrected by this chip's measured offsets
+ *      (APP_MPU_OFFSET_*), and the magnitude in g of the corrected values. T07's interrupt-driven
+ *      sampler replaces this.
  */
 
 #include <inttypes.h>
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -31,6 +38,7 @@
 #include "board_pins.h"
 #include "bmp280.h"
 #include "bmp280_calc.h"
+#include "mpu6050.h"
 #include "hal_gpio.h"
 #include "hal_i2c.h"
 #include "hal_ledc.h"
@@ -56,6 +64,7 @@ static const char *TAG_BOOT = "boot";
 static const char *TAG_STATUS = "status";
 static const char *TAG_I2C = "i2c";
 static const char *TAG_BMP280 = "bmp280";
+static const char *TAG_MPU6050 = "mpu6050";
 
 /* The two sensors' HAL indices, filled in at boot. File-scope so the ID reads (and later the
  * sensor drivers) can use them. Start as HAL_I2C_DEV_INVALID, not the zero a static would get:
@@ -119,23 +128,8 @@ static esp_err_t i2c_scan(void)
     return result;
 }
 
-/* Bring-up only: read one ID register and log it. A failed read is logged and the boot goes on:
- * an unplugged sensor must not stop the firmware. The value is only printed here, not
- * compared; the mpu6050 driver (T06) will check it, as the bmp280 driver already does. */
-static void i2c_log_id(const char *name, hal_i2c_dev_t dev, uint8_t reg)
-{
-    uint8_t id = 0U;
-    const esp_err_t err = hal_i2c_read_regs(dev, reg, &id, sizeof(id));
-    if (err == ESP_OK) {
-        ESP_LOGI(TAG_I2C, "%s=0x%02x", name, id);
-    } else {
-        ESP_LOGW(TAG_I2C, "%s: %s", name, esp_err_to_name(err));
-    }
-}
-
-/* Boot-only I2C check: scan, repair the bus if the scan hit a bus fault, read the MPU-6050's ID,
- * then the error total. The total comes last so it already includes a failed ID read.
- * The BMP280's ID is not read here: bmp280_init() checks it (T05). */
+/* Boot-only I2C check: scan, repair the bus if the scan hit a bus fault, then the error total.
+ * The sensor IDs are not read here: mpu6050_init() (T06) and bmp280_init() (T05) check them. */
 static void i2c_check(void)
 {
     if (i2c_scan() != ESP_OK) {
@@ -145,10 +139,48 @@ static void i2c_check(void)
         ESP_LOGW(TAG_I2C, "bus reset: %s", esp_err_to_name(err));
     }
 
-    i2c_log_id("mpu6050 who_am_i", s_dev_mpu6050, (uint8_t)APP_I2C_REG_MPU6050_WHO_AM_I);
-
     /* Running total since boot (hal_i2c_error_count()). */
     ESP_LOGI(TAG_I2C, "errors=%" PRIu32, hal_i2c_error_count());
+}
+
+/* T06, boot only: identify, reset and wake the accelerometer, set it up for 1 kHz at +-2 g, and log
+ * the setup registers as read back from the chip.
+ * Nothing here stops the firmware (no ESP_ERROR_CHECK), same rule as bmp280_bringup().
+ * Returns true only if every step worked, so the chip is measuring and reading it makes sense. */
+static bool mpu6050_bringup(void)
+{
+    uint8_t who_am_i = 0U;
+    esp_err_t err = mpu6050_init(s_dev_mpu6050, &who_am_i);
+    if (err == ESP_ERR_NOT_SUPPORTED) {
+        ESP_LOGW(TAG_MPU6050, "who_am_i=0x%02x is not an MPU-6050, no vibration", who_am_i);
+        return false;
+    }
+    if (err != ESP_OK && err != MPU6050_ERR_READBACK) {
+        ESP_LOGW(TAG_MPU6050, "init: %s, no vibration", esp_err_to_name(err));
+        return false;
+    }
+    ESP_LOGI(TAG_MPU6050, "who_am_i=0x%02x", who_am_i);
+
+    if (err == ESP_OK) {
+        /* T06 step 2: DLPF_CFG = 1 (gyro output rate 1 kHz), SMPLRT_DIV = 0 (1 kHz / (1 + 0)), +-2 g. */
+        err = mpu6050_configure(s_dev_mpu6050, MPU6050_DLPF_184HZ, 0U, MPU6050_ACCEL_2G);
+    }
+
+    /* Read all four back for one log line, also after a READBACK failure: then the line shows
+     * what the chip really holds, which says which write did not stick. */
+    mpu6050_setup_t setup = {0};
+    const esp_err_t read_err = mpu6050_read_setup(s_dev_mpu6050, &setup);
+    if (read_err != ESP_OK) {
+        ESP_LOGW(TAG_MPU6050, "setup read: %s, no vibration", esp_err_to_name(read_err));
+        return false;
+    }
+    ESP_LOGI(TAG_MPU6050, "pwr_mgmt_1=0x%02x config=0x%02x smplrt_div=0x%02x accel_config=0x%02x", setup.pwr_mgmt_1,
+             setup.config, setup.smplrt_div, setup.accel_config);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG_MPU6050, "setup: %s, no vibration", esp_err_to_name(err));
+        return false;
+    }
+    return true;
 }
 
 /* T05, boot only: identify and reset the temperature sensor, read and log its calibration, then
@@ -300,6 +332,39 @@ static void temp_rate_task(void *arg)
     }
 }
 
+/* TEMPORARY (T06 step 3): read one accelerometer sample, remove this chip's zero-g offsets and log
+ * it with its magnitude in g. At rest the magnitude is gravity alone, about 1.00 g, whichever way
+ * the board lies; without the offsets this chip reads 1.17 g flat and 0.86 g upside down. */
+static void mpu6050_poll_once(void)
+{
+    int16_t x = 0;
+    int16_t y = 0;
+    int16_t z = 0;
+    const esp_err_t err = mpu6050_read_accel(s_dev_mpu6050, &x, &y, &z);
+    if (err != ESP_OK) {
+        /* hal_i2c has already counted the error in hal_i2c_error_count(). */
+        ESP_LOGW(TAG_MPU6050, "read: %s", esp_err_to_name(err));
+        return;
+    }
+
+    /* Corrected values in int32_t, not int16_t: a raw value at the end of the range minus an
+     * offset can leave the int16 range (-32768 - 603 = -33371), and storing that in an int16_t
+     * would wrap it to +32165, flipping the sign of a hard hit. */
+    const int32_t cx = (int32_t)x - APP_MPU_OFFSET_X;
+    const int32_t cy = (int32_t)y - APP_MPU_OFFSET_Y;
+    const int32_t cz = (int32_t)z - APP_MPU_OFFSET_Z;
+
+    /* The sum of squares in int64_t. Each factor is widened BEFORE the multiply: (int64_t)cx * cx
+     * multiplies in 64 bits, while cx * cx would multiply in int (32 bits here). Which type is
+     * really needed is control question 2. */
+    const int64_t sum_sq = ((int64_t)cx * cx) + ((int64_t)cy * cy) + ((int64_t)cz * cz);
+    /* float and sqrtf are fine here: main/ is not a logic component, and the ESP32-S3 has a
+     * single-precision FPU. A float keeps about 7 significant digits, plenty for 3 decimals of g. */
+    const float mag_g = sqrtf((float)sum_sq) / (float)MPU6050_COUNTS_PER_G_2G;
+    ESP_LOGI(TAG_MPU6050, "raw x=%6d y=%6d z=%6d | corr x=%6" PRId32 " y=%6" PRId32 " z=%6" PRId32 " mag=%.3f g", x, y,
+             z, cx, cy, cz, (double)mag_g);
+}
+
 void app_main(void)
 {
     const hal_reset_reason_t reset = hal_sys_reset_reason();
@@ -330,6 +395,9 @@ void app_main(void)
     ESP_ERROR_CHECK(hal_i2c_add_device((uint8_t)APP_I2C_ADDR_BMP280, &s_dev_bmp280));
     i2c_check();
 
+    /* Only a sensor that is awake and set up is worth polling. */
+    const bool mpu6050_ok = mpu6050_bringup();
+
     /* Only a sensor that is identified, calibrated and measuring is worth reading every 6 ms. */
     if (bmp280_bringup()) {
         /* The stack and task control block are allocated here, once at boot, never in a loop (§9).
@@ -346,8 +414,13 @@ void app_main(void)
      * each loop pass takes a little longer than APP_MAIN_LOOP_MS. */
     const int64_t start_us = hal_time_now_us();
     int64_t next_status_us = start_us + ((int64_t)APP_STATUS_LOG_PERIOD_MS * US_PER_MS);
+    int64_t next_mpu_poll_us = start_us + ((int64_t)APP_MPU_POLL_PERIOD_MS * US_PER_MS);
 
-    /* From here on app_main never touches the I2C bus: temp_rate_task is its only user. */
+    /* Two users of the I2C bus from here on: temp_rate_task (every 6 ms) and, TEMPORARILY, the
+     * accelerometer poll below (every 100 ms). The IDF driver lets only one transfer run at a time,
+     * so they cannot collide on the wires. What is not safe yet: the error counter (see the T07
+     * note in hal_i2c.c) can lose a count if both fail at the same moment. Accepted for this
+     * bring-up loop; T07's single sampler task removes the second user. */
     while (1) {
         const int64_t now_us = hal_time_now_us();
 
@@ -356,6 +429,10 @@ void app_main(void)
             /* free_heap that keeps falling means a leak (§9); min_free_heap is the lowest it ever was. */
             ESP_LOGI(TAG_STATUS, "uptime_s=%" PRId64 " free_heap=%" PRIu32 " min_free_heap=%" PRIu32, uptime_s,
                      hal_sys_free_heap(), hal_sys_min_free_heap());
+        }
+
+        if (mpu6050_ok && deadline_due(&next_mpu_poll_us, now_us, APP_MPU_POLL_PERIOD_MS)) {
+            mpu6050_poll_once();
         }
 
         /* pdMS_TO_TICKS is exact here because CONFIG_FREERTOS_HZ=1000 (1 tick = 1 ms). */

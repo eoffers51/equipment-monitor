@@ -1,0 +1,254 @@
+<title>MPU-6050 Wake-up</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: one reading column; each section is a bench step; register bits drawn as a row of cells like a datasheet register map */
+:root {
+  --bg: #f3f5f8; --panel: #ffffff; --fg: #18202b; --muted: #5a6676; --line: #d5dbe4;
+  --accent: #1f4fa8; --accent-soft: #e3ebf8; --hot: #b45a00; --hot-soft: #fbeedd; --ok: #1d7a46;
+  --display: "Space Grotesk", "Segoe UI", sans-serif; --body: "IBM Plex Sans", "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0f141b; --panel: #171e28; --fg: #e3e8ef; --muted: #96a2b3; --line: #2b3646;
+  --accent: #7ea6ef; --accent-soft: #1c2a43; --hot: #f0a04b; --hot-soft: #3a2a17; --ok: #5cc98a; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #0f141b; --panel: #171e28; --fg: #e3e8ef; --muted: #96a2b3; --line: #2b3646;
+  --accent: #7ea6ef; --accent-soft: #1c2a43; --hot: #f0a04b; --hot-soft: #3a2a17; --ok: #5cc98a; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font: 16px/1.55 var(--body); }
+.wrap { max-width: 860px; margin: 0 auto; padding-block: 32px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 28px; }
+h1, h2 { font-family: var(--display); text-wrap: balance; margin: 0; }
+h1 { font-size: 2rem; } h2 { font-size: 1.35rem; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font: 600 .75rem var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 22px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+code, .mono { font-family: var(--mono); font-size: .92em; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; font-variant-numeric: tabular-nums; width: 100%; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: .8rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.note { color: var(--muted); font-size: .9rem; }
+/* rates strip */
+.rates { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.rate { border: 1px solid var(--line); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 4px; }
+.rate b { font: 600 1.4rem var(--mono); color: var(--accent); }
+.rate.new { border-color: var(--hot); background: var(--hot-soft); }
+.rate.new b { color: var(--hot); }
+/* register editor */
+.tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.tabs button, .btn { font: 500 .9rem var(--mono); border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 6px; padding: 7px 12px; cursor: pointer; }
+.tabs button[aria-pressed="true"], .btn[aria-pressed="true"] { background: var(--accent); color: var(--panel); border-color: var(--accent); }
+button:focus-visible { outline: 2px solid var(--hot); outline-offset: 2px; }
+.bits { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; }
+.bit { display: flex; flex-direction: column; align-items: center; gap: 2px; border: 1px solid var(--line); border-radius: 6px; padding: 6px 2px; cursor: pointer; background: var(--panel); color: var(--fg); font: inherit; min-width: 0; }
+.bit .n { font: .7rem var(--mono); color: var(--muted); }
+.bit .v { font: 600 1.2rem var(--mono); }
+.bit .f { font: .62rem var(--mono); color: var(--muted); overflow-wrap: anywhere; text-align: center; }
+.bit.on { background: var(--accent-soft); border-color: var(--accent); }
+.bit.on .v { color: var(--accent); }
+.bit[disabled] { cursor: default; opacity: .55; }
+.regval { display: flex; flex-wrap: wrap; gap: 18px; align-items: baseline; font-family: var(--mono); }
+.regval .big { font-size: 1.6rem; font-weight: 600; color: var(--accent); }
+.decode { border-left: 3px solid var(--accent); padding: 4px 0 4px 12px; display: flex; flex-direction: column; gap: 4px; }
+.target { font-family: var(--mono); font-size: .9rem; }
+.target.hit { color: var(--ok); }
+/* bytes */
+.bytes { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; font-family: var(--mono); }
+.byte { border: 1px solid var(--line); border-radius: 6px; padding: 6px 2px; text-align: center; min-width: 0; }
+.byte small { display: block; color: var(--muted); font-size: .65rem; }
+.byte b { font-size: 1.05rem; }
+.byte.hi { background: var(--accent-soft); }
+.orient { display: flex; flex-wrap: wrap; gap: 8px; }
+.turn { background: var(--hot-soft); border-color: var(--hot); }
+.turn ol { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 8px; }
+svg text { fill: var(--fg); font-family: var(--mono); }
+@media (prefers-reduced-motion: no-preference) { .bit, .tabs button, .btn { transition: background .15s, border-color .15s; } }
+</style>
+
+<div class="wrap">
+  <header style="display:flex;flex-direction:column;gap:8px">
+    <span class="eyebrow">Equipment Monitor · T06 · §1 Measurement</span>
+    <h1>MPU-6050 wake-up and the gravity check</h1>
+    <p>The GY-521 already answers on the bus at 0x68 (you proved it in T04). Today you wake it, set its own sample rate to 1 kHz, and check the numbers against the one acceleration you always have: gravity.</p>
+  </header>
+
+  <section>
+    <span class="eyebrow">Three different rates</span>
+    <h2>Which clock sets what</h2>
+    <div class="rates">
+      <div class="rate"><span class="note">I2C bus clock (SCL)</span><b>400 kHz</b><span>How fast bits move during a transfer. Your read took 143.8 µs.</span></div>
+      <div class="rate"><span class="note">Your task timer (T05)</span><b>166 /s</b><span>How often the ESP32 asks. Set by <code>xTaskDelayUntil(6 ms)</code>.</span></div>
+      <div class="rate new"><span class="note">Sensor sample rate (new)</span><b>1 kHz</b><span>How often the MPU-6050 writes a fresh sample into its own registers. Set by CONFIG + SMPLRT_DIV.</span></div>
+    </div>
+    <p class="note">In T06 you poll at only 10 Hz, so you will skip 99 of every 100 samples. That is fine for a gravity check. T07 replaces polling with the data-ready interrupt, so the ESP32 reads every sample.</p>
+  </section>
+
+  <section>
+    <span class="eyebrow">Step 1–2 · register editor</span>
+    <h2>Build each byte yourself</h2>
+    <p>Click the bits to set the value you plan to write. The decoder below shows what the chip would do with it. Datasheet: MPU-6000/6050 Register Map, rev 4.2.</p>
+    <div class="tabs" id="tabs" role="group" aria-label="Register"></div>
+    <div class="bits" id="bits"></div>
+    <div class="regval"><span>value <span class="big" id="hex">0x00</span></span><span id="bin">0b00000000</span><span class="note" id="addr"></span></div>
+    <div class="decode" id="decode"></div>
+    <div class="target" id="target"></div>
+  </section>
+
+  <section>
+    <span class="eyebrow">Step 1 · order matters</span>
+    <h2>The wake-up sequence</h2>
+    <div class="scroll">
+      <svg viewBox="0 0 760 150" width="760" height="150" role="img" aria-label="Timeline: write reset, wait 100 ms, write wake with PLL, read back">
+        <line x1="20" y1="70" x2="740" y2="70" stroke="var(--line)" stroke-width="2"/>
+        <rect x="20" y="45" width="130" height="50" rx="6" fill="var(--accent-soft)" stroke="var(--accent)"/>
+        <text x="85" y="66" text-anchor="middle" font-size="13">write 0x6B</text>
+        <text x="85" y="84" text-anchor="middle" font-size="13">DEVICE_RESET</text>
+        <rect x="170" y="45" width="230" height="50" rx="6" fill="var(--hot-soft)" stroke="var(--hot)" stroke-dasharray="5 4"/>
+        <text x="285" y="66" text-anchor="middle" font-size="13">wait 100 ms</text>
+        <text x="285" y="84" text-anchor="middle" font-size="12">chip restarts, ignores the bus</text>
+        <rect x="420" y="45" width="150" height="50" rx="6" fill="var(--accent-soft)" stroke="var(--accent)"/>
+        <text x="495" y="66" text-anchor="middle" font-size="13">write 0x6B</text>
+        <text x="495" y="84" text-anchor="middle" font-size="13">SLEEP=0, CLKSEL=?</text>
+        <rect x="590" y="45" width="150" height="50" rx="6" fill="var(--panel)" stroke="var(--ok)"/>
+        <text x="665" y="66" text-anchor="middle" font-size="13">read 0x6B back</text>
+        <text x="665" y="84" text-anchor="middle" font-size="13">expect 0x01</text>
+        <text x="20" y="125" font-size="12">After a reset the chip starts in SLEEP. Every register reads 0x00 except PWR_MGMT_1 = 0x40 and WHO_AM_I = 0x68.</text>
+      </svg>
+    </div>
+    <p class="note">Same pattern as the BMP280 in T05: soft reset, wait, configure, read back. The read-back proves the chip holds the value you think it holds.</p>
+  </section>
+
+  <section>
+    <span class="eyebrow">Step 3–4 · reading 0x3B</span>
+    <h2>Six bytes, high byte first</h2>
+    <p>One burst read from 0x3B returns X, Y, Z, each as a signed 16-bit number. <b>The high byte comes first</b> (big-endian). The BMP280 calibration in T05 was the other way round (dig_T1: low byte at 0x88).</p>
+    <div class="orient" id="orient" role="group" aria-label="Board orientation"></div>
+    <div class="bytes" id="bytes"></div>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>axis</th><th>bytes</th><th>(hi &lt;&lt; 8) | lo</th><th>as int16_t</th><th>÷ 16384 (±2 g)</th></tr></thead>
+        <tbody id="axes"></tbody>
+      </table>
+    </div>
+    <p class="mono" id="mag"></p>
+    <p class="note">Example numbers with a little made-up noise, not your measurement. Your bench values go into <code>docs/log.md</code>. Look at a negative value: its high byte starts with F. The cast to <code>int16_t</code> is what turns 0xC000 into −16384 instead of 49152.</p>
+  </section>
+
+  <section class="turn">
+    <span class="eyebrow">Your turn</span>
+    <h2>Guiding questions for the control questions</h2>
+    <ol>
+      <li>In the CONFIG tab, look at the gyro output rate column for DLPF_CFG 1–6. Find the row for DLPF_CFG = 0 in the datasheet (Register Map, section 4.6). The sample-rate formula is <code>gyro output rate / (1 + SMPLRT_DIV)</code>. What does the accelerometer's own output rate stay at?</li>
+      <li>An <code>int16_t</code> holds −32768 … +32767. The range is ±2 g. How many counts is one g? Later, RMS squares these numbers: how big can x² + y² + z² get?</li>
+      <li>CLKSEL 0 is an internal 8 MHz oscillator. CLKSEL 1 uses the X gyro's drive circuit. The datasheet says which is more stable. Why would a stable clock matter for 1000 samples per second and a ≤ 50 µs jitter budget?</li>
+    </ol>
+  </section>
+</div>
+
+<script>
+const REGS = {
+  PWR_MGMT_1: { addr: 0x6B, target: null,
+    fields: [["DEVICE_RESET",7,7],["SLEEP",6,6],["CYCLE",5,5],["—",4,4],["TEMP_DIS",3,3],["CLKSEL",2,0]],
+    decode(v) {
+      const clk = ["internal 8 MHz oscillator","PLL with X gyro reference","PLL with Y gyro reference","PLL with Z gyro reference","PLL with external 32.768 kHz","PLL with external 19.2 MHz","reserved","clock stopped, timing generator in reset"][v & 7];
+      return [
+        (v & 0x80) ? "DEVICE_RESET = 1: all registers go back to their default values (the bit clears itself)." : "DEVICE_RESET = 0",
+        (v & 0x40) ? "SLEEP = 1: the chip is asleep, the data registers do not update." : "SLEEP = 0: awake, measuring.",
+        (v & 0x20) ? "CYCLE = 1: wakes up briefly at LP_WAKE_CTRL rate (that is T15 standby, not today)." : "CYCLE = 0",
+        (v & 0x08) ? "TEMP_DIS = 1: internal temperature sensor off." : "TEMP_DIS = 0",
+        "CLKSEL = " + (v & 7) + ": " + clk ]; } },
+  CONFIG: { addr: 0x1A, target: null,
+    fields: [["—",7,7],["—",6,6],["EXT_SYNC",5,3],["DLPF_CFG",2,0]],
+    decode(v) {
+      const d = v & 7;
+      const acc = [["260 Hz","0 ms"],["184 Hz","2.0 ms"],["94 Hz","3.0 ms"],["44 Hz","4.9 ms"],["21 Hz","8.5 ms"],["10 Hz","13.8 ms"],["5 Hz","19.0 ms"],["reserved","—"]][d];
+      const gyroRate = (d >= 1 && d <= 6) ? "1 kHz" : "? (look it up, guiding question 1)";
+      return [
+        "EXT_SYNC_SET = " + ((v >> 3) & 7) + (((v >> 3) & 7) ? ": an FSYNC pin is sampled into a data bit. The GY-521 does not use it." : ": off"),
+        "DLPF_CFG = " + d + ": accelerometer bandwidth " + acc[0] + ", delay " + acc[1] + ".",
+        "Gyro output rate: " + gyroRate + ". The accelerometer output rate is always 1 kHz." ]; } },
+  SMPLRT_DIV: { addr: 0x19, target: null,
+    fields: [["DIV",7,7],["DIV",6,6],["DIV",5,5],["DIV",4,4],["DIV",3,3],["DIV",2,2],["DIV",1,1],["DIV",0,0]],
+    decode(v) { return [
+      "SMPLRT_DIV = " + v,
+      "Sample rate = gyro output rate / (1 + " + v + ")",
+      "With a gyro output rate of 1 kHz: " + (1000 / (1 + v)).toFixed(v ? 2 : 0) + " Hz, one sample every " + (1 + v) + " ms." ]; } },
+  ACCEL_CONFIG: { addr: 0x1C, target: null,
+    fields: [["XA_ST",7,7],["YA_ST",6,6],["ZA_ST",5,5],["AFS_SEL",4,3],["—",2,2],["—",1,1],["—",0,0]],
+    decode(v) { const a = (v >> 3) & 3; return [
+      (v & 0xE0) ? "Self-test bits set: the chip pushes its own proof mass. Off for normal use." : "Self-test off",
+      "AFS_SEL = " + a + ": full-scale range ±" + [2,4,8,16][a] + " g",
+      "int16 range −32768 … +32767 spread over ±" + [2,4,8,16][a] + " g. Counts per g: work it out (guiding question 2)." ]; } },
+  WHO_AM_I: { addr: 0x75, readonly: 0x68,
+    fields: [["—",7,7],["WHO_AM_I",6,6],["WHO_AM_I",5,5],["WHO_AM_I",4,4],["WHO_AM_I",3,3],["WHO_AM_I",2,2],["WHO_AM_I",1,1],["—",0,0]],
+    decode(v) { return ["Read-only. Bits 6:1 hold the upper 6 bits of the I2C address; AD0 is not included.","Reads 0x68 even when AD0 is high and the bus address is 0x69."]; } }
+};
+const TARGETS = { PWR_MGMT_1: 0x01, CONFIG: 0x01, SMPLRT_DIV: 0x00, ACCEL_CONFIG: 0x00 };
+const vals = { PWR_MGMT_1: 0x40, CONFIG: 0x00, SMPLRT_DIV: 0x00, ACCEL_CONFIG: 0x00, WHO_AM_I: 0x68 };
+let cur = "PWR_MGMT_1";
+const $ = id => document.getElementById(id);
+const hex2 = v => "0x" + v.toString(16).toUpperCase().padStart(2, "0");
+
+function fieldOf(reg, bit) { return REGS[reg].fields.find(f => bit <= f[1] && bit >= f[2])[0]; }
+function render() {
+  const r = REGS[cur], v = vals[cur];
+  $("tabs").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset.reg === cur));
+  $("bits").innerHTML = "";
+  for (let b = 7; b >= 0; b--) {
+    const el = document.createElement("button");
+    const on = (v >> b) & 1;
+    el.className = "bit" + (on ? " on" : "");
+    el.id = "bit-" + b;
+    el.innerHTML = `<span class="n">bit ${b}</span><span class="v">${on}</span><span class="f">${fieldOf(cur, b)}</span>`;
+    if (r.readonly !== undefined) el.disabled = true;
+    else el.onclick = () => { vals[cur] ^= (1 << b); render(); };
+    $("bits").appendChild(el);
+  }
+  $("hex").textContent = hex2(v);
+  $("bin").textContent = "0b" + v.toString(2).padStart(8, "0");
+  $("addr").textContent = cur + " @ " + hex2(r.addr) + (cur === "PWR_MGMT_1" ? " · starts at 0x40 (reset value)" : "");
+  $("decode").innerHTML = r.decode(v).map(s => `<span>${s}</span>`).join("");
+  const t = TARGETS[cur];
+  if (t === undefined) { $("target").textContent = "Read-only register."; $("target").className = "target"; }
+  else {
+    const hit = v === t;
+    $("target").textContent = hit ? "✓ This matches the T06 Verified result for " + cur + "." : "Verified result after read-back: " + cur + " = " + hex2(t) + ". Can you get there and explain each bit?";
+    $("target").className = "target" + (hit ? " hit" : "");
+  }
+}
+Object.keys(REGS).forEach(k => {
+  const b = document.createElement("button"); b.textContent = k; b.dataset.reg = k; b.id = "tab-" + k;
+  b.onclick = () => { cur = k; render(); }; $("tabs").appendChild(b);
+});
+render();
+
+/* accelerometer simulator: example values, ±2 g scale */
+const ORIENT = {
+  "flat, chip up": [-212, 148, 16290],
+  "on left edge":  [16410, -95, 310],
+  "on right edge": [-16330, 60, -180],
+  "on front edge": [120, 16370, 240],
+  "upside down":   [-150, 190, -16480]
+};
+let pose = "flat, chip up";
+function bytesOf(n) { const u = n & 0xFFFF; return [u >> 8, u & 0xFF]; }
+function renderAccel() {
+  const [x, y, z] = ORIENT[pose];
+  $("orient").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset.p === pose));
+  const names = ["X_H","X_L","Y_H","Y_L","Z_H","Z_L"], all = [...bytesOf(x), ...bytesOf(y), ...bytesOf(z)];
+  $("bytes").innerHTML = all.map((b, i) => `<div class="byte ${i % 2 ? "" : "hi"}"><small>${hex2(0x3B + i)} ${names[i]}</small><b>${b.toString(16).toUpperCase().padStart(2,"0")}</b></div>`).join("");
+  $("axes").innerHTML = [["x", x], ["y", y], ["z", z]].map(([n, val]) => {
+    const [h, l] = bytesOf(val), u = (h << 8) | l;
+    return `<tr><td class="mono">${n}</td><td class="mono">${hex2(h)} ${hex2(l)}</td><td class="mono">${u} (0x${u.toString(16).toUpperCase().padStart(4,"0")})</td><td class="mono">${val}</td><td class="mono">${(val / 16384).toFixed(3)} g</td></tr>`;
+  }).join("");
+  const m = Math.sqrt(x * x + y * y + z * z) / 16384;
+  $("mag").textContent = "magnitude = √(x² + y² + z²) / 16384 = " + m.toFixed(3) + " g  (target 1.00 ± 0.10 g in every orientation)";
+}
+Object.keys(ORIENT).forEach(p => {
+  const b = document.createElement("button"); b.className = "btn"; b.textContent = p; b.dataset.p = p;
+  b.id = "pose-" + p.replace(/\W+/g, "-"); b.onclick = () => { pose = p; renderAccel(); }; $("orient").appendChild(b);
+});
+renderAccel();
+</script>
