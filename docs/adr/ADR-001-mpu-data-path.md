@@ -57,3 +57,13 @@ The spec's hard numbers (≤ 50 µs deviation, count every lost sample) are obse
 1. [ ] T06: MPU in PLL clock mode, DLPF on, `SMPLRT_DIV = 0`, ±2 g, verify 1 g at rest.
 2. [ ] T07: INT configured push-pull active-high, latched, cleared by any read; ISR + sampler task; stats line every second (`samples lost i2c_err dt_min dt_max read_max`).
 3. [ ] T17: 10-minute soak confirms `lost = 0`, `|dt − 1000| ≤ 50 µs`.
+
+## Amendment 2026-11-28 (T07 bench findings, user's decision)
+
+What the T07 bench showed about the latched INT (push-pull, active high, `LATCH_INT_EN=1`, `INT_RD_CLEAR=1`):
+
+1. **The pending flag cannot count lost samples.** While INT is latched high, new samples make no edge, so no ISR runs for them. Also, `edge_done()` clears a pending flag that a newer edge has already set. In experiment (a) (`vTaskDelay(2)` in the read path), 539 of 1001 samples/s were missing and the pending flag counted about 50. **Decision:** `lost` is counted in the sampler from gaps in the ISR timestamps: `lost += round(dt / 1000 µs) − 1`. The ISR's pending count stays in the stats line as `ovr` (a subset of `lost`). Re-run: `samples=461 lost=539`.
+2. **A latch that is never cleared stalls the path.** At boot INT goes high before the ISR is enabled, and a failed read never clears it. After a 100 ms timeout the sampler does a recovery read (`no_int++`, data not used).
+3. **Logging stays out of the sampler.** The sampler hands a once-a-second report to a 1-slot static queue (`xQueueOverwrite`), and app_main prints it on core 0. With `ESP_LOGI` in the sampler, `dt_max` was 4–5 ms.
+4. **Core 1 for the I2C interrupt, plus `CONFIG_I2C_ISR_IRAM_SAFE=y`.** The I2C bus and the sensor bring-up run inside the sampler task, so the I2C interrupt is allocated on core 1. The IRAM option was what fixed the 510–630 µs reads (shared flash cache): `read_max` is now ≈ 370–410 µs.
+5. **The sensor clock is the reference.** This MPU runs at 1001.4 Hz (`dt_avg` 998.64 µs, +0.14 %), so a correct count is `samples ≈ 10⁶ / dt_avg`, not exactly 1000.

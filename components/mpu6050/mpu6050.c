@@ -11,6 +11,8 @@
 #define MPU6050_REG_SMPLRT_DIV 0x19U   /* 25 */
 #define MPU6050_REG_CONFIG 0x1AU       /* 26: EXT_SYNC_SET[5:3], DLPF_CFG[2:0] */
 #define MPU6050_REG_ACCEL_CONFIG 0x1CU /* 28: XA_ST, YA_ST, ZA_ST [7:5], AFS_SEL[4:3] */
+#define MPU6050_REG_INT_PIN_CFG 0x37U  /* 55: how the INT pin behaves */
+#define MPU6050_REG_INT_ENABLE 0x38U   /* 56: which events drive the INT pin */
 #define MPU6050_REG_ACCEL_XOUT_H 0x3BU /* 59: first of 6 bytes X_H X_L Y_H Y_L Z_H Z_L */
 #define MPU6050_REG_PWR_MGMT_1 0x6BU   /* 107 */
 #define MPU6050_REG_WHO_AM_I 0x75U     /* 117; moved here from main/app_config.h (T04 bring-up) */
@@ -32,6 +34,18 @@
 #define MPU6050_AFS_SEL_SHIFT 3U     /* ACCEL_CONFIG bits 4:3 */
 #define MPU6050_AFS_SEL_MASK 0x03U
 #define MPU6050_ACCEL_DEFINED 0xF8U /* ACCEL_CONFIG bits 2:0 are reserved in rev 4.2 */
+
+/* INT_PIN_CFG bits (register 55). A bit left 0 picks the other option, named in the comment. */
+#define MPU6050_INT_LEVEL_LOW 0x80U    /* bit 7: 1 = active low;   0 = active high (we use 0) */
+#define MPU6050_INT_OPEN_DRAIN 0x40U   /* bit 6: 1 = open drain;   0 = push-pull (we use 0) */
+#define MPU6050_INT_LATCH_EN 0x20U     /* bit 5: 1 = stay high until cleared; 0 = a 50 us pulse */
+#define MPU6050_INT_RD_CLEAR_ANY 0x10U /* bit 4: 1 = ANY register read clears it; 0 = only INT_STATUS */
+#define MPU6050_INT_PIN_CFG_DEFINED 0xFEU /* bit 0 is reserved in rev 4.2 */
+
+/* INT_ENABLE bits (register 56). Only DATA_RDY_EN is set; FIFO_OFLOW_EN (bit 4) and
+ * I2C_MST_INT_EN (bit 3) stay 0, the other bits are reserved. */
+#define MPU6050_INT_DATA_RDY_EN 0x01U
+#define MPU6050_INT_ENABLE_DEFINED 0x19U
 
 #define MPU6050_ACCEL_LEN 6U
 
@@ -131,6 +145,25 @@ esp_err_t mpu6050_configure(hal_i2c_dev_t dev, uint8_t dlpf_cfg, uint8_t smplrt_
     return write_checked(dev, (uint8_t)MPU6050_REG_ACCEL_CONFIG, accel_config, (uint8_t)MPU6050_ACCEL_DEFINED);
 }
 
+esp_err_t mpu6050_int_config(hal_i2c_dev_t dev)
+{
+    /* 0x30 = 0011 0000: active high, push-pull, latched, cleared by any read.
+     * Latched + any-read-clear means the pin is high from "sample ready" until the sampler's
+     * 6-byte read starts, so its high time is our reaction time (T07 step 1 meter check), and
+     * the read we do anyway is also the acknowledge: no extra INT_STATUS read per sample. */
+    const uint8_t pin_cfg = (uint8_t)(MPU6050_INT_LATCH_EN | MPU6050_INT_RD_CLEAR_ANY);
+
+    /* Pin behaviour first, then the event: enabling DATA_RDY first would briefly give the
+     * power-on pin mode (50 us pulses) before the latch is set. */
+    esp_err_t err =
+        write_checked(dev, (uint8_t)MPU6050_REG_INT_PIN_CFG, pin_cfg, (uint8_t)MPU6050_INT_PIN_CFG_DEFINED);
+    if (err != ESP_OK) {
+        return err;
+    }
+    return write_checked(dev, (uint8_t)MPU6050_REG_INT_ENABLE, (uint8_t)MPU6050_INT_DATA_RDY_EN,
+                         (uint8_t)MPU6050_INT_ENABLE_DEFINED);
+}
+
 esp_err_t mpu6050_read_setup(hal_i2c_dev_t dev, mpu6050_setup_t *out)
 {
     if (out == NULL) {
@@ -150,10 +183,19 @@ esp_err_t mpu6050_read_setup(hal_i2c_dev_t dev, mpu6050_setup_t *out)
         return err;
     }
 
+    /* INT_PIN_CFG (0x37) and INT_ENABLE (0x38) are neighbours: one 2-byte burst. */
+    uint8_t ints[2] = {0};
+    err = hal_i2c_read_regs(dev, (uint8_t)MPU6050_REG_INT_PIN_CFG, ints, sizeof(ints));
+    if (err != ESP_OK) {
+        return err;
+    }
+
     out->smplrt_div = block[0];
     out->config = block[1];
     out->accel_config = block[3];
     out->pwr_mgmt_1 = pwr;
+    out->int_pin_cfg = ints[0];
+    out->int_enable = ints[1];
     return ESP_OK;
 }
 

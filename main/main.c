@@ -22,10 +22,13 @@
  *      APP_MPU_POLL_PERIOD_MS and logs x, y, z raw, then corrected by this chip's measured offsets
  *      (APP_MPU_OFFSET_*), and the magnitude in g of the corrected values. T07's interrupt-driven
  *      sampler replaces this.
+ * T07: the MPU-6050 INT pin signals data-ready (latched, cleared by any read). The sampler task
+ *      (main/sampler_task.c, core 1) is woken by that edge, reads every sample, reads the BMP280 every
+ *      6th sample and logs loss and timing counters once a second. It replaced temp_rate_task and
+ *      the 10 Hz poll, and is the only user of the I2C bus after boot.
  */
 
 #include <inttypes.h>
-#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -37,8 +40,8 @@
 #include "app_config.h"
 #include "board_pins.h"
 #include "bmp280.h"
-#include "bmp280_calc.h"
 #include "mpu6050.h"
+#include "sampler_task.h"
 #include "hal_gpio.h"
 #include "hal_i2c.h"
 #include "hal_ledc.h"
@@ -49,17 +52,6 @@
 #define US_PER_S 1000000
 /* Microseconds per millisecond, to turn the µs clock into ms for the LED timing. */
 #define US_PER_MS 1000
-/* The temperature line reports counts "per second", so its period is fixed at one second, not a setting. */
-#define TEMP_LOG_PERIOD_MS 1000U
-/* Hundredths per degree: the calc result is in 0.01 degC. */
-#define CENTI_PER_DEGREE 100
-
-/* pdMS_TO_TICKS() divides with integers. At a tick rate where 6 ms is not a whole number of ticks
- * (100 Hz: 0.6 ticks) it would round down, and 0 ticks would make vTaskDelayUntil() wait not at
- * all. Refuse to compile instead. */
-_Static_assert((APP_TEMP_TASK_PERIOD_MS * configTICK_RATE_HZ) % 1000U == 0U,
-               "APP_TEMP_TASK_PERIOD_MS must be a whole number of ticks");
-
 static const char *TAG_BOOT = "boot";
 static const char *TAG_STATUS = "status";
 static const char *TAG_I2C = "i2c";
@@ -74,8 +66,7 @@ static hal_i2c_dev_t s_dev_mpu6050 = HAL_I2C_DEV_INVALID;
 static hal_i2c_dev_t s_dev_bmp280 = HAL_I2C_DEV_INVALID;
 
 /* The BMP280's calibration, needed for every temperature conversion. Written once by
- * bmp280_bringup() before temp_rate_task exists; the task only reads it. xTaskCreate() comes after
- * the write, so the task can never see a half-written struct and no lock is needed. */
+ * bmp280_bringup() and handed to the sampler task at its start (a copy), never changed after. */
 static bmp280_calib_t s_bmp280_calib;
 
 /* Return true once `*next_us` has passed, and move it one period on. The new deadline is the
@@ -165,6 +156,10 @@ static bool mpu6050_bringup(void)
         /* T06 step 2: DLPF_CFG = 1 (gyro output rate 1 kHz), SMPLRT_DIV = 0 (1 kHz / (1 + 0)), +-2 g. */
         err = mpu6050_configure(s_dev_mpu6050, MPU6050_DLPF_184HZ, 0U, MPU6050_ACCEL_2G);
     }
+    if (err == ESP_OK) {
+        /* T07 step 1: INT high once per sample, latched until the next read. */
+        err = mpu6050_int_config(s_dev_mpu6050);
+    }
 
     /* Read all four back for one log line, also after a READBACK failure: then the line shows
      * what the chip really holds, which says which write did not stick. */
@@ -174,8 +169,11 @@ static bool mpu6050_bringup(void)
         ESP_LOGW(TAG_MPU6050, "setup read: %s, no vibration", esp_err_to_name(read_err));
         return false;
     }
-    ESP_LOGI(TAG_MPU6050, "pwr_mgmt_1=0x%02x config=0x%02x smplrt_div=0x%02x accel_config=0x%02x", setup.pwr_mgmt_1,
-             setup.config, setup.smplrt_div, setup.accel_config);
+    ESP_LOGI(TAG_MPU6050,
+             "pwr_mgmt_1=0x%02x config=0x%02x smplrt_div=0x%02x accel_config=0x%02x int_pin_cfg=0x%02x "
+             "int_enable=0x%02x",
+             setup.pwr_mgmt_1, setup.config, setup.smplrt_div, setup.accel_config, setup.int_pin_cfg,
+             setup.int_enable);
     if (err != ESP_OK) {
         ESP_LOGW(TAG_MPU6050, "setup: %s, no vibration", esp_err_to_name(err));
         return false;
@@ -246,123 +244,34 @@ static bool bmp280_bringup(void)
     return true;
 }
 
-/* TEMPORARY (T05 step 5; the T07 sampler task replaces it): read the raw temperature every
- * APP_TEMP_TASK_PERIOD_MS, convert it, and once a second log the latest temperature with how many
- * reads worked, found no data, or failed in that second.
- * Bus sharing: since the 5 s rescan was removed, app_main does not touch the bus after boot, so
- * this task is the only one using it, and the T07 notes in hal_i2c.c (error-counter race, bus
- * reset without the bus lock) do not apply yet. They do once the sampler task shares the bus.
- * Everything here is on the stack or static: no malloc in the loop (§9). */
-static void temp_rate_task(void *arg)
+/* T07: everything that touches the I2C bus at boot, run by the sampler task on CORE 1 before its
+ * loop (sampler_task_start(sensors_boot)). Why there and not in app_main: i2c_new_master_bus()
+ * allocates the I2C interrupt on the core that calls it. Created from app_main it sat on core 0,
+ * where every log line delayed it: read_max 450-630 us, the slowest read always 5 ms into the
+ * second, right when app_main printed the stats. On core 1 the I2C interrupt, the data-ready ISR
+ * and the sampler share a core that logs nothing in steady state.
+ * Fills *out and returns true if the MPU-6050 is measuring; a failed BMP280 is left out
+ * (out->bmp = HAL_I2C_DEV_INVALID) and vibration runs without it. */
+static bool sensors_boot(sampler_config_t *out)
 {
-    (void)arg;
+    /* A bus that cannot be created means a wrong pin or setting: stop at boot like the LEDs.
+     * The scan and ID reads below must never stop the firmware, so they have no ESP_ERROR_CHECK. */
+    const uint32_t i2c_scl_hz = APP_I2C_SCL_HZ;
+    ESP_ERROR_CHECK(hal_i2c_init(PIN_I2C_SDA, PIN_I2C_SCL, i2c_scl_hz));
+    ESP_LOGI(TAG_I2C, "%" PRIu32 " Hz sda=%d scl=%d", i2c_scl_hz, PIN_I2C_SDA, PIN_I2C_SCL);
+    /* Registering sends nothing on the bus, so it cannot fail because a sensor is unplugged;
+     * a failure here is a configuration error (duplicate address, table too small): stop. */
+    ESP_ERROR_CHECK(hal_i2c_add_device((uint8_t)APP_I2C_ADDR_MPU6050, &s_dev_mpu6050));
+    ESP_ERROR_CHECK(hal_i2c_add_device((uint8_t)APP_I2C_ADDR_BMP280, &s_dev_bmp280));
+    i2c_check();
 
-    /* Per-second counters, reset after each log line. */
-    uint32_t reads = 0U;
-    uint32_t no_data = 0U;
-    uint32_t errors = 0U;
-    /* The stack high-water mark is logged once, after the first log line has used the stack. */
-    bool stack_logged = false;
-    int32_t temp_centi = 0;
-    /* False until the first real result. Before it, 0x80000 is the reset value ("no data yet");
-     * after it, the chip is converting every cycle, so 0x80000 is a real reading (bmp280.h).
-     * Cleared again by any bus error: a sensor that lost power comes back reset, asleep and
-     * holding 0x80000, and must not be counted as 166 good reads/s. (A glitch short enough to
-     * cause no bus error is not caught here; this task is temporary, T05 only.) */
-    bool have_result = false;
-
-    int64_t next_log_us = hal_time_now_us() + ((int64_t)TEMP_LOG_PERIOD_MS * US_PER_MS);
-    /* The wake-up grid starts now. vTaskDelayUntil() moves it on by exactly one period each pass. */
-    TickType_t last_wake = xTaskGetTickCount();
-
-    while (1) {
-        /* xTaskDelayUntil, not vTaskDelay: vTaskDelay(6) waits 6 ms counted from NOW, after the
-         * read and the log took their time, so the period would be 6 ms plus the work and the
-         * rate would come out below 1000 / 6. xTaskDelayUntil waits until last_wake + 6 ms, a
-         * fixed grid: a pass that ran a little late (a log line) is followed by a shorter wait.
-         * If the task fell more than a whole period behind (a stuck bus: 20 ms per failed read),
-         * it returns pdFALSE without waiting; then the grid restarts from now, so missed reads are
-         * skipped instead of made up in a burst (the same rule as deadline_due()). */
-        if (xTaskDelayUntil(&last_wake, pdMS_TO_TICKS(APP_TEMP_TASK_PERIOD_MS)) == pdFALSE) {
-            last_wake = xTaskGetTickCount();
-        }
-
-        int32_t adc_t = 0;
-        const esp_err_t err = bmp280_read_raw_temp(s_dev_bmp280, &adc_t);
-        if (err == ESP_OK || (err == BMP280_ERR_NO_DATA && have_result)) {
-            temp_centi = bmp280_calc_temp_centi(&s_bmp280_calib, adc_t);
-            have_result = true;
-            reads++;
-        } else if (err == BMP280_ERR_NO_DATA) {
-            /* The chip answered, but its result registers still hold the reset value. */
-            no_data++;
-        } else {
-            /* A bus error; hal_i2c has already counted it in hal_i2c_error_count() too. */
-            errors++;
-            have_result = false;
-        }
-
-        if (deadline_due(&next_log_us, hal_time_now_us(), TEMP_LOG_PERIOD_MS)) {
-            if (reads == 0U) {
-                /* No successful read this second, so there is no temperature to show. */
-                ESP_LOGW(TAG_BMP280, "temp=none reads/s=0 no_data=%" PRIu32 " err=%" PRIu32, no_data, errors);
-            } else {
-                /* Split 0.01 degC into whole degrees and hundredths on the magnitude, and print the
-                 * sign on its own. C division rounds toward zero, so for -5 (-0.05 degC) -5 / 100
-                 * is 0 and -5 % 100 is -5: printed directly that is "0.-5", and "-0" cannot be
-                 * printed as an integer. With the magnitude 5 it is "-" + "0" + "." + "05".
-                 * Negating is safe for any temperature this sensor reports (-40..85 degC, so at most
-                 * 8500 in magnitude), nowhere near INT32_MIN (whose negative does not fit). */
-                const char *sign = (temp_centi < 0) ? "-" : "";
-                const int32_t magnitude = (temp_centi < 0) ? -temp_centi : temp_centi;
-                ESP_LOGI(TAG_BMP280,
-                         "temp=%s%" PRId32 ".%02" PRId32 " C reads/s=%" PRIu32 " no_data=%" PRIu32 " err=%" PRIu32,
-                         sign, magnitude / CENTI_PER_DEGREE, magnitude % CENTI_PER_DEGREE, reads, no_data, errors);
-            }
-            if (!stack_logged) {
-                /* Smallest free stack so far, in bytes (IDF counts stack in bytes): checks that
-                 * APP_TEMP_TASK_STACK_BYTES is big enough, with the log line already used once. */
-                ESP_LOGI(TAG_BMP280, "stack_free_min=%u", (unsigned int)uxTaskGetStackHighWaterMark(NULL));
-                stack_logged = true;
-            }
-            reads = 0U;
-            no_data = 0U;
-            errors = 0U;
-        }
-    }
-}
-
-/* TEMPORARY (T06 step 3): read one accelerometer sample, remove this chip's zero-g offsets and log
- * it with its magnitude in g. At rest the magnitude is gravity alone, about 1.00 g, whichever way
- * the board lies; without the offsets this chip reads 1.17 g flat and 0.86 g upside down. */
-static void mpu6050_poll_once(void)
-{
-    int16_t x = 0;
-    int16_t y = 0;
-    int16_t z = 0;
-    const esp_err_t err = mpu6050_read_accel(s_dev_mpu6050, &x, &y, &z);
-    if (err != ESP_OK) {
-        /* hal_i2c has already counted the error in hal_i2c_error_count(). */
-        ESP_LOGW(TAG_MPU6050, "read: %s", esp_err_to_name(err));
-        return;
-    }
-
-    /* Corrected values in int32_t, not int16_t: a raw value at the end of the range minus an
-     * offset can leave the int16 range (-32768 - 603 = -33371), and storing that in an int16_t
-     * would wrap it to +32165, flipping the sign of a hard hit. */
-    const int32_t cx = (int32_t)x - APP_MPU_OFFSET_X;
-    const int32_t cy = (int32_t)y - APP_MPU_OFFSET_Y;
-    const int32_t cz = (int32_t)z - APP_MPU_OFFSET_Z;
-
-    /* The sum of squares in int64_t. Each factor is widened BEFORE the multiply: (int64_t)cx * cx
-     * multiplies in 64 bits, while cx * cx would multiply in int (32 bits here). Which type is
-     * really needed is control question 2. */
-    const int64_t sum_sq = ((int64_t)cx * cx) + ((int64_t)cy * cy) + ((int64_t)cz * cz);
-    /* float and sqrtf are fine here: main/ is not a logic component, and the ESP32-S3 has a
-     * single-precision FPU. A float keeps about 7 significant digits, plenty for 3 decimals of g. */
-    const float mag_g = sqrtf((float)sum_sq) / (float)MPU6050_COUNTS_PER_G_2G;
-    ESP_LOGI(TAG_MPU6050, "raw x=%6d y=%6d z=%6d | corr x=%6" PRId32 " y=%6" PRId32 " z=%6" PRId32 " mag=%.3f g", x, y,
-             z, cx, cy, cz, (double)mag_g);
+    /* Only a sensor that is awake and set up is worth sampling. */
+    const bool mpu6050_ok = mpu6050_bringup();
+    const bool bmp280_ok = bmp280_bringup();
+    out->mpu = s_dev_mpu6050;
+    out->bmp = bmp280_ok ? s_dev_bmp280 : HAL_I2C_DEV_INVALID;
+    out->calib = s_bmp280_calib;
+    return mpu6050_ok;
 }
 
 void app_main(void)
@@ -382,45 +291,25 @@ void app_main(void)
     ESP_ERROR_CHECK(hal_gpio_led_init(PIN_LED_YELLOW));
     ESP_ERROR_CHECK(hal_gpio_led_init(PIN_LED_RED));
     ESP_ERROR_CHECK(hal_gpio_led_init(PIN_LED_BLUE));
+    /* This logs "W ledc: GPIO 14 is not usable, maybe conflict with others". Harmless and expected:
+     * gpio_config() above reserved the pin as an output (esp_driver_gpio gpio.c:390 in v6.1.1) and
+     * ledc_channel_config() warns when it finds that reservation (ledc.c:826-828), then takes the
+     * pin's output signal anyway. */
     ESP_ERROR_CHECK(hal_ledc_init(PIN_LED_BLUE, APP_LEDC_FREQ_HZ, (uint8_t)APP_LEDC_RES_BITS));
 
-    /* A bus that cannot be created means a wrong pin or setting: stop at boot like the LEDs.
-     * The scan and ID reads below must never stop the firmware, so they have no ESP_ERROR_CHECK. */
-    const uint32_t i2c_scl_hz = APP_I2C_SCL_HZ;
-    ESP_ERROR_CHECK(hal_i2c_init(PIN_I2C_SDA, PIN_I2C_SCL, i2c_scl_hz));
-    ESP_LOGI(TAG_I2C, "%" PRIu32 " Hz sda=%d scl=%d", i2c_scl_hz, PIN_I2C_SDA, PIN_I2C_SCL);
-    /* Registering sends nothing on the bus, so it cannot fail because a sensor is unplugged;
-     * a failure here is a configuration error (duplicate address, table too small): stop. */
-    ESP_ERROR_CHECK(hal_i2c_add_device((uint8_t)APP_I2C_ADDR_MPU6050, &s_dev_mpu6050));
-    ESP_ERROR_CHECK(hal_i2c_add_device((uint8_t)APP_I2C_ADDR_BMP280, &s_dev_bmp280));
-    i2c_check();
-
-    /* Only a sensor that is awake and set up is worth polling. */
-    const bool mpu6050_ok = mpu6050_bringup();
-
-    /* Only a sensor that is identified, calibrated and measuring is worth reading every 6 ms. */
-    if (bmp280_bringup()) {
-        /* The stack and task control block are allocated here, once at boot, never in a loop (§9).
-         * Created after bmp280_bringup() stored the calibration the task reads. */
-        const BaseType_t created =
-            xTaskCreate(temp_rate_task, "temp_rate", APP_TEMP_TASK_STACK_BYTES, NULL, APP_TEMP_TASK_PRIO, NULL);
-        if (created != pdPASS) {
-            /* Out of memory at boot. Like a missing sensor: no temperature, but the rest runs on. */
-            ESP_LOGE(TAG_BMP280, "temp_rate task not created, no temperature");
-        }
+    /* The I2C bus and both sensors are brought up by sensors_boot(), which the sampler task runs
+     * on core 1 before its loop: see there. */
+    const bool sampler_ok = sampler_task_start(sensors_boot);
+    if (!sampler_ok) {
+        /* Out of memory at boot: no sensors, but LEDs and the status line run on. */
+        ESP_LOGE(TAG_BOOT, "sampler task not created, no sensors");
     }
 
     /* Every deadline below is an absolute time on the µs clock, so nothing drifts even though
      * each loop pass takes a little longer than APP_MAIN_LOOP_MS. */
     const int64_t start_us = hal_time_now_us();
     int64_t next_status_us = start_us + ((int64_t)APP_STATUS_LOG_PERIOD_MS * US_PER_MS);
-    int64_t next_mpu_poll_us = start_us + ((int64_t)APP_MPU_POLL_PERIOD_MS * US_PER_MS);
 
-    /* Two users of the I2C bus from here on: temp_rate_task (every 6 ms) and, TEMPORARILY, the
-     * accelerometer poll below (every 100 ms). The IDF driver lets only one transfer run at a time,
-     * so they cannot collide on the wires. What is not safe yet: the error counter (see the T07
-     * note in hal_i2c.c) can lose a count if both fail at the same moment. Accepted for this
-     * bring-up loop; T07's single sampler task removes the second user. */
     while (1) {
         const int64_t now_us = hal_time_now_us();
 
@@ -431,11 +320,13 @@ void app_main(void)
                      hal_sys_free_heap(), hal_sys_min_free_heap());
         }
 
-        if (mpu6050_ok && deadline_due(&next_mpu_poll_us, now_us, APP_MPU_POLL_PERIOD_MS)) {
-            mpu6050_poll_once();
+        /* The loop's wait: up to APP_MAIN_LOOP_MS for the sampler's report, which is logged HERE
+         * (core 0, priority 1), not in the sampler. Without a sampler task it would return at once,
+         * so wait the usual way then. pdMS_TO_TICKS is exact because CONFIG_FREERTOS_HZ=1000. */
+        if (!sampler_ok) {
+            vTaskDelay(pdMS_TO_TICKS(APP_MAIN_LOOP_MS));
+        } else {
+            (void)sampler_report_log(APP_MAIN_LOOP_MS);
         }
-
-        /* pdMS_TO_TICKS is exact here because CONFIG_FREERTOS_HZ=1000 (1 tick = 1 ms). */
-        vTaskDelay(pdMS_TO_TICKS(APP_MAIN_LOOP_MS));
     }
 }

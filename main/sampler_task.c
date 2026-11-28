@@ -1,0 +1,282 @@
+#include "sampler_task.h"
+
+#include <inttypes.h>
+#include <math.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+#include "esp_err.h"
+#include "esp_log.h"
+
+#include "app_config.h"
+#include "bmp280.h"
+#include "bmp280_calc.h"
+#include "board_pins.h"
+#include "hal_gpio.h"
+#include "hal_i2c.h"
+#include "hal_time.h"
+#include "mpu6050.h"
+
+static const char *TAG = "sampler";
+
+#define US_PER_MS 1000
+#define CENTI_PER_DEGREE 100
+
+/* Filled by the boot function inside the task, then only read by the task. */
+static sampler_config_t s_cfg;
+/* Set by sampler_task_start() before the task exists. A static instead of the task argument:
+ * C does not allow converting a function pointer to void * and back. */
+static sampler_boot_fn_t s_boot;
+static TaskHandle_t s_task; /* for the stack check from the logging side */
+
+/* Per-second statistics, reset after every stats line, so each line describes one second.
+ * Only this task touches them: no lock needed. */
+typedef struct {
+    uint32_t samples;   /* good MPU reads */
+    uint32_t i2c_err;   /* failed MPU reads */
+    uint32_t no_int;    /* waits that timed out: no edge for APP_SAMPLER_INT_TIMEOUT_MS */
+    int64_t dt_min_us;  /* ISR timestamp to ISR timestamp (§9: 1000 +- 50) */
+    int64_t dt_max_us;
+    int64_t read_max_us; /* duration of the 6-byte MPU read */
+    int64_t lat_sum_us;  /* ISR timestamp to read start, summed, for the average (meter check) */
+    int64_t read_sum_us; /* read durations summed, for the average */
+    int64_t dt_sum_us;   /* intervals summed, for the average: shows the MPU's own clock rate */
+    uint32_t dt_count;
+    uint32_t lost;      /* samples the MPU made that we never read, from gaps in dt (see below) */
+    uint32_t temp_reads; /* good BMP280 reads */
+    uint32_t temp_err;   /* failed BMP280 reads (bus error or no data yet) */
+} sampler_stats_t;
+
+/* One second of results, handed to the logging side. The full struct is copied into the queue. */
+typedef struct {
+    sampler_stats_t st;
+    uint32_t ovr;
+    int32_t temp_centi;
+    int16_t x;
+    int16_t y;
+    int16_t z;
+} sampler_report_t;
+
+/* A 1-slot queue with static storage: created at boot, no heap use, nothing allocated later (§9).
+ * The sampler OVERWRITES the slot (never waits for the logger), the logger takes it out. */
+static StaticQueue_t s_report_qbuf;
+static uint8_t s_report_storage[sizeof(sampler_report_t)];
+static QueueHandle_t s_report_q;
+
+static void stats_reset(sampler_stats_t *s)
+{
+    *s = (sampler_stats_t){
+        .dt_min_us = INT64_MAX, /* any real dt is smaller, so the first one replaces it */
+    };
+}
+
+/* Runs in the CALLER's task (app_main, core 0), never in the sampler: a log line blocks for ms. */
+static void log_report(const sampler_report_t *r)
+{
+    const sampler_stats_t *st = &r->st;
+    const uint32_t ovr = r->ovr; /* ISR overruns: an edge while pending; a subset of lost */
+    const int32_t temp_centi = r->temp_centi;
+    const int16_t x = r->x;
+    const int16_t y = r->y;
+    const int16_t z = r->z;
+    const bool have_dt = st->samples > 1U;
+    const int64_t lat_avg = (st->samples > 0U) ? (st->lat_sum_us / st->samples) : -1;
+    const int64_t read_avg = (st->samples > 0U) ? (st->read_sum_us / st->samples) : -1;
+    /* dt_avg in 0.01 us, because the interesting part is the fraction (1000.00 vs 998.50) */
+    const int64_t dt_avg_c = (st->dt_count > 0U) ? ((st->dt_sum_us * 100) / st->dt_count) : -1;
+    ESP_LOGI(TAG,
+             "samples=%" PRIu32 " lost=%" PRIu32 " ovr=%" PRIu32 " i2c_err=%" PRIu32 " no_int=%" PRIu32 " dt_min=%" PRId64
+             " dt_max=%" PRId64 " read_max=%" PRId64 " lat_avg=%" PRId64,
+             st->samples, st->lost, ovr, st->i2c_err, st->no_int, have_dt ? st->dt_min_us : -1, have_dt ? st->dt_max_us : -1,
+             st->read_max_us, lat_avg);
+    /* Smallest free stack of the SAMPLER (bytes), measured from here so the sampler pays nothing. */
+    const unsigned stack_free = (s_task != NULL) ? (unsigned)uxTaskGetStackHighWaterMark(s_task) : 0U;
+    ESP_LOGI(TAG,
+             "dt_avg=%" PRId64 ".%02" PRId64 " read_avg=%" PRId64 " stack_free=%u", dt_avg_c / 100, dt_avg_c % 100,
+             read_avg, stack_free);
+
+    /* One sample per second for a sanity check: corrected for this chip's offsets (app_config.h). */
+    const int32_t cx = (int32_t)x - APP_MPU_OFFSET_X;
+    const int32_t cy = (int32_t)y - APP_MPU_OFFSET_Y;
+    const int32_t cz = (int32_t)z - APP_MPU_OFFSET_Z;
+    const int64_t sum_sq = ((int64_t)cx * cx) + ((int64_t)cy * cy) + ((int64_t)cz * cz);
+    const float mag_g = sqrtf((float)sum_sq) / (float)MPU6050_COUNTS_PER_G_2G;
+    /* Signed 0.01 degC as "-1.05" without float (same method as the T05 task). */
+    const char *sign = (temp_centi < 0) ? "-" : "";
+    const int32_t t_mag = (temp_centi < 0) ? -temp_centi : temp_centi;
+    ESP_LOGI(TAG, "mag=%.3f g temp=%s%" PRId32 ".%02" PRId32 " C temp_reads=%" PRIu32 " temp_err=%" PRIu32, mag_g, sign,
+             t_mag / CENTI_PER_DEGREE, t_mag % CENTI_PER_DEGREE, st->temp_reads, st->temp_err);
+}
+
+static void sampler_task(void *arg)
+{
+    (void)arg;
+    if (!s_boot(&s_cfg)) {
+        ESP_LOGW(TAG, "no MPU-6050, no vibration");
+        vTaskDelete(NULL);
+        return;
+    }
+
+    /* Installed HERE, not in app_main: this task is pinned to APP_SAMPLER_CORE, and the GPIO ISR
+     * service is allocated on the core that installs it. */
+    const esp_err_t start_err = hal_gpio_edge_start(PIN_MPU_INT, xTaskGetCurrentTaskHandle());
+    if (start_err != ESP_OK) {
+        ESP_LOGE(TAG, "edge ISR: %s, no vibration", esp_err_to_name(start_err));
+        vTaskDelete(NULL); /* a task must never return from its function */
+        return;
+    }
+    ESP_LOGI(TAG, "core=%d prio=%u, edge ISR on GPIO%d", xPortGetCoreID(), (unsigned)uxTaskPriorityGet(NULL),
+             PIN_MPU_INT);
+
+    const bool have_bmp = (s_cfg.bmp != HAL_I2C_DEV_INVALID);
+    sampler_stats_t st;
+    stats_reset(&st);
+    uint32_t overruns_logged = 0U; /* the ISR's counter is cumulative; the line shows the step */
+    uint32_t err_streak = 0U;      /* MPU read failures in a row */
+    uint32_t sample_no = 0U;       /* counts good samples, picks every APP_SAMPLER_TEMP_EVERY-th */
+    int64_t prev_edge_us = -1;     /* -1: no edge yet, so the first dt is not computed */
+    int16_t x = 0;
+    int16_t y = 0;
+    int16_t z = 0;
+    int32_t temp_centi = 0;
+    int64_t next_log_us = hal_time_now_us() + ((int64_t)APP_SAMPLER_STATS_PERIOD_MS * US_PER_MS);
+
+    while (1) {
+        /* Sleep until the ISR gives a notification, at most APP_SAMPLER_INT_TIMEOUT_MS.
+         * pdTRUE: clear the count on return. 0 means the timeout expired, no edge came. */
+        const uint32_t given = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(APP_SAMPLER_INT_TIMEOUT_MS));
+
+        if (given == 0U) {
+            st.no_int++;
+            /* Recovery read. The INT pin is latched: it makes an edge only after a read cleared it.
+             * If it went high while nobody could react (before the ISR was enabled at boot) or the
+             * read that should have cleared it failed (bus fault), it stays high and no edge ever
+             * comes again. Waiting alone would then wait forever; one read per timeout clears the
+             * latch, so the next sample makes an edge again. The data is not used and not counted
+             * as a sample: no edge, no timestamp, so it is not part of the 1 kHz stream. */
+            if (mpu6050_read_accel(s_cfg.mpu, &x, &y, &z) != ESP_OK) {
+                st.i2c_err++;
+                err_streak++;
+                if (err_streak >= APP_SAMPLER_ERR_STREAK_RESET) {
+                    (void)hal_i2c_bus_reset();
+                    err_streak = 0U;
+                }
+            }
+            prev_edge_us = -1; /* the next dt starts fresh: a gap of 100+ ms is not a sample interval */
+        } else {
+            hal_gpio_edge_t edge;
+            hal_gpio_edge_get(&edge);
+
+            /* The read clears the MPU's latched INT (INT_RD_CLEAR=1) and must finish before
+             * hal_gpio_edge_done(): an edge during the read is a sample we did not keep up with. */
+            const int64_t t0 = hal_time_now_us();
+            const esp_err_t err = mpu6050_read_accel(s_cfg.mpu, &x, &y, &z);
+            const int64_t t1 = hal_time_now_us();
+            hal_gpio_edge_done();
+
+            if (err == ESP_OK) {
+                st.samples++;
+                err_streak = 0U;
+                st.lat_sum_us += t0 - edge.t_us;
+                st.read_sum_us += t1 - t0;
+                if (t1 - t0 > st.read_max_us) {
+                    st.read_max_us = t1 - t0;
+                }
+            } else {
+                st.i2c_err++; /* hal_i2c counted it in hal_i2c_error_count() as well */
+                err_streak++;
+                if (err_streak >= APP_SAMPLER_ERR_STREAK_RESET) {
+                    /* Safe without a lock now: this task is the only bus user after boot. */
+                    (void)hal_i2c_bus_reset();
+                    err_streak = 0U;
+                }
+            }
+
+            if (prev_edge_us >= 0) {
+                const int64_t dt = edge.t_us - prev_edge_us; /* ISR timestamps: task delays are not in it */
+                if (dt < st.dt_min_us) {
+                    st.dt_min_us = dt;
+                }
+                if (dt > st.dt_max_us) {
+                    st.dt_max_us = dt;
+                }
+                st.dt_sum_us += dt;
+                st.dt_count++;
+                /* Lost samples from the gap (user's decision 2026-11-28, experiment a). The INT pin is
+                 * latched: while it is high, new samples make NO edge, so no ISR can count them, and
+                 * done() clears a pending that a newer edge had set. The timestamps see every gap:
+                 * dt of 2 periods = 1 sample missing. Rounded to the nearest whole period, so the
+                 * normal +-6 us jitter counts 0. With the MPU's clock 0.14 % off 1000 us the rounding
+                 * stays right for gaps up to ~350 samples; longer outages show up as no_int. */
+                const int64_t periods = (dt + (APP_SAMPLE_PERIOD_US / 2)) / APP_SAMPLE_PERIOD_US;
+                if (periods > 1) {
+                    st.lost += (uint32_t)(periods - 1);
+                }
+            }
+            prev_edge_us = edge.t_us;
+
+            /* T07 step 4: BMP280 every 6th good sample = 166.7 Hz, the T05 rate. After done(), so
+             * its ~145 us do not count as "MPU sample still pending"; 220 + 145 us still fit
+             * well inside the 1000 us before the next edge. */
+            if (err == ESP_OK && have_bmp) {
+                sample_no++;
+                if (sample_no >= APP_SAMPLER_TEMP_EVERY) {
+                    sample_no = 0U;
+                    int32_t adc_t = 0;
+                    const esp_err_t terr = bmp280_read_raw_temp(s_cfg.bmp, &adc_t);
+                    if (terr == ESP_OK) {
+                        temp_centi = bmp280_calc_temp_centi(&s_cfg.calib, adc_t);
+                        st.temp_reads++;
+                    } else {
+                        st.temp_err++;
+                    }
+                }
+            }
+        }
+
+        const int64_t now_us = hal_time_now_us();
+        if (now_us >= next_log_us) {
+            next_log_us += (int64_t)APP_SAMPLER_STATS_PERIOD_MS * US_PER_MS; /* absolute: no drift */
+            hal_gpio_edge_t edge;
+            hal_gpio_edge_get(&edge);
+            const uint32_t ovr = edge.overruns - overruns_logged; /* unsigned: correct across wrap */
+            overruns_logged = edge.overruns;
+            /* Hand the second over instead of printing it here: ESP_LOGI blocks for milliseconds,
+             * and during that time the latched INT makes no edge (T07 checkpoint 3: dt_max 4 ms).
+             * xQueueOverwrite copies ~70 bytes and never waits, even if the logger is behind. */
+            const sampler_report_t report = {
+                .st = st, .ovr = ovr, .temp_centi = temp_centi, .x = x, .y = y, .z = z};
+            (void)xQueueOverwrite(s_report_q, &report);
+            stats_reset(&st);
+        }
+    }
+}
+
+bool sampler_task_start(sampler_boot_fn_t boot)
+{
+    if (boot == NULL) {
+        return false;
+    }
+    s_boot = boot;
+    s_report_q = xQueueCreateStatic(1U, sizeof(sampler_report_t), s_report_storage, &s_report_qbuf);
+    /* Stack and TCB allocated once at boot, never in the loop (§9). */
+    const BaseType_t created = xTaskCreatePinnedToCore(sampler_task, "sampler", APP_SAMPLER_STACK_BYTES, NULL,
+                                                       APP_SAMPLER_PRIO, &s_task, APP_SAMPLER_CORE);
+    return created == pdPASS;
+}
+
+bool sampler_report_log(uint32_t wait_ms)
+{
+    if (s_report_q == NULL) {
+        return false; /* no sampler (MPU missing): nothing will ever come */
+    }
+    sampler_report_t r;
+    if (xQueueReceive(s_report_q, &r, pdMS_TO_TICKS(wait_ms)) != pdTRUE) {
+        return false;
+    }
+    log_report(&r);
+    return true;
+}

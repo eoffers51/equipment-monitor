@@ -40,6 +40,8 @@ typedef struct {
     uint8_t config;       /* register 26 (0x1A) */
     uint8_t smplrt_div;   /* register 25 (0x19) */
     uint8_t accel_config; /* register 28 (0x1C) */
+    uint8_t int_pin_cfg;  /* register 55 (0x37), T07 */
+    uint8_t int_enable;   /* register 56 (0x38), T07 */
 } mpu6050_setup_t;
 
 /** Check that `dev` is an MPU-6050 (WHO_AM_I = 0x68), reset it, wait 100 ms, then wake it with
@@ -61,7 +63,16 @@ esp_err_t mpu6050_init(hal_i2c_dev_t dev, uint8_t *out_who_am_i);
  *  hal_i2c error. Task context only, never from an ISR. */
 esp_err_t mpu6050_configure(hal_i2c_dev_t dev, uint8_t dlpf_cfg, uint8_t smplrt_div, uint8_t accel_fs);
 
-/** Register dump helper: read PWR_MGMT_1, CONFIG, SMPLRT_DIV and ACCEL_CONFIG into `*out`.
+/** Make the INT pin signal "new sample ready" (T07, ADR-001): INT_PIN_CFG = 0x30 (active high,
+ *  push-pull, latched, cleared by ANY register read), then INT_ENABLE = 0x01 (DATA_RDY_EN only).
+ *  Both are read back. After this the pin goes high once per sample (1 kHz with the T06 setup)
+ *  and stays high until the next register read, normally the mpu6050_read_accel() of the sampler.
+ *  Call after mpu6050_configure(). Returns ESP_OK; MPU6050_ERR_READBACK if a register reads back
+ *  different; otherwise the hal_i2c error. Task context only, never from an ISR. */
+esp_err_t mpu6050_int_config(hal_i2c_dev_t dev);
+
+/** Register dump helper: read PWR_MGMT_1, CONFIG, SMPLRT_DIV, ACCEL_CONFIG, INT_PIN_CFG and
+ *  INT_ENABLE into `*out`.
  *  Returns ESP_OK; ESP_ERR_INVALID_ARG for a NULL `out`; otherwise the hal_i2c error.
  *  Task context only, never from an ISR. */
 esp_err_t mpu6050_read_setup(hal_i2c_dev_t dev, mpu6050_setup_t *out);

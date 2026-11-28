@@ -33,7 +33,7 @@ Companion to `TASK.md` (the spec). Section numbers like **§2** refer to that fi
 | T04 | I2C bus at 400 kHz + address scan | Bring-up | HW, §1 | | ☑ 2026-11-10 |
 | T05 | BMP280: ID, calibration, max-rate temperature | Sensors | §1 | `bmp280_calc` (creates `host_test/`) | ☑ 2026-11-10 |
 | T06 | MPU-6050: wake, 1 kHz config, gravity check | Sensors | §1 | | ☑ 2026-11-28 |
-| T07 | Data-ready interrupt → sampler task, jitter, lost samples | Timing | §1, §9 | | ☐ |
+| T07 | Data-ready interrupt → sampler task, jitter, lost samples | Timing | §1, §9 | | ☑ 2026-11-28 (CQs skipped, owed) |
 | T08 | Analysis: dynamic RMS, temperature mean, blue load LED | Analysis | §2, §5 | `analysis` | ☐ |
 | T09 | Thresholds: hysteresis + 200 ms qualification | Analysis | §2 | `analysis` (threshold) | ☐ |
 | T10 | Tick ISR + button decoder + latency instrumentation | Buttons | §4, §9 | `button_decoder` | ☐ |
@@ -208,11 +208,17 @@ Steps:
 - Meter on GPIO10 in normal operation: 0.1–1.0 V average; converted with `t_react = V / 3.3 V × 1000 µs` it agrees with the logged ISR-to-read latency within ±30 %.
 - Optional (scope on `DBG` GPIO6 toggled in the ISR): 500 Hz square wave.
 
+**Amended 2026-11-28 (T07 bench, user's decision; see ADR-001 amendment).** With the latched INT the items above read:
+- `samples = 10⁶ / dt_avg ± 1` (the MPU's own clock is the reference: this one runs at 1001.4 Hz, `dt_avg` 998.64 µs), and `dt_min ≥ 950`, `dt_max ≤ 1050`.
+- `lost` is counted from gaps in the ISR timestamps (`round(dt / 1000) − 1`), not by the ISR's pending flag (kept as `ovr`). Experiment (a): `samples + lost ≈ 10⁶ / dt_avg`, `lost` ≈ 540 /s.
+- Experiment (b): a failed read does not clear the latch, so only the 100 ms recovery reads touch the bus: `i2c_err` ≈ 10 /s and `no_int` ≈ 10 /s during the short, `samples` back to normal within 2 s.
+- Meter: `t_high = V / V_high × 1000 µs`, with `V_high` = the GY-521's own supply (3.2 V measured), compared with the time from the ISR to the INT clear inside the read (`lat_avg` + the read's address phase).
+
 **Control questions**
-1. Why is the pending flag enough to detect a lost sample, and what kind of loss would it miss?
+1. The ISR's pending flag was meant to detect a lost sample. Why is it enough when every sample makes its own edge, and what kind of loss does it miss (look at experiment (a): `ovr` against the real loss)?
 2. The ISR runs on core 1 only because of where `gpio_install_isr_service` was called — explain what that implies for interrupt latency and for the control task on core 0.
 3. The INT pin's average voltage is a measurement of a time: write the formula and state its two assumptions.
-4. Why is `vTaskDelay(2)` in the read path a 2–3 ms delay with `CONFIG_FREERTOS_HZ=1000`, and what would it be at the default 100 Hz?
+4. Why is `vTaskDelay(2)` in the read path a 1–2 ms delay with `CONFIG_FREERTOS_HZ=1000` (draw the ticks), and what would it be at the default 100 Hz?
 
 ---
 

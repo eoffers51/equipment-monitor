@@ -1,0 +1,733 @@
+<title>MPU-6050 Data-Ready Path</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: one reading column, same look as T06; each section is one part of the INT -> ISR -> task -> I2C path; traces drawn like logic-analyzer lanes */
+:root {
+  --bg: #f3f5f8; --panel: #ffffff; --fg: #18202b; --muted: #5a6676; --line: #d5dbe4;
+  --accent: #1f4fa8; --accent-soft: #e3ebf8; --hot: #b45a00; --hot-soft: #fbeedd; --ok: #1d7a46; --ok-soft: #e1f2e8;
+  --bus: #6b3fa0; --bus-soft: #efe6f8; --bad: #b3261e; --bad-soft: #fbe4e2; --console: #101720; --console-fg: #cfe3d6;
+  --display: "Space Grotesk", "Segoe UI", sans-serif; --body: "IBM Plex Sans", "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0f141b; --panel: #171e28; --fg: #e3e8ef; --muted: #96a2b3; --line: #2b3646;
+  --accent: #7ea6ef; --accent-soft: #1c2a43; --hot: #f0a04b; --hot-soft: #3a2a17; --ok: #5cc98a; --ok-soft: #173326;
+  --bus: #b892ec; --bus-soft: #2c2140; --bad: #ff8a80; --bad-soft: #3d1e1c; --console: #0a0e13; --console-fg: #cfe3d6; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #0f141b; --panel: #171e28; --fg: #e3e8ef; --muted: #96a2b3; --line: #2b3646;
+  --accent: #7ea6ef; --accent-soft: #1c2a43; --hot: #f0a04b; --hot-soft: #3a2a17; --ok: #5cc98a; --ok-soft: #173326;
+  --bus: #b892ec; --bus-soft: #2c2140; --bad: #ff8a80; --bad-soft: #3d1e1c; --console: #0a0e13; --console-fg: #cfe3d6; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font: 16px/1.55 var(--body); }
+.wrap { max-width: 900px; margin: 0 auto; padding-block: 32px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 28px; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; }
+h1 { font-size: 2rem; } h2 { font-size: 1.35rem; } h3 { font-size: 1.05rem; }
+p { margin: 0; max-width: 68ch; }
+ul, ol { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 6px; }
+.eyebrow { font: 600 .75rem var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 22px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+code, .mono { font-family: var(--mono); font-size: .92em; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; font-variant-numeric: tabular-nums; width: 100%; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: .8rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.note { color: var(--muted); font-size: .9rem; }
+.tag { font: 600 .7rem var(--mono); letter-spacing: .04em; text-transform: uppercase; border-radius: 4px; padding: 1px 6px; white-space: nowrap; }
+.tag.meas { background: var(--ok-soft); color: var(--ok); }
+.tag.der { background: var(--accent-soft); color: var(--accent); }
+.tag.est { background: var(--hot-soft); color: var(--hot); }
+.concepts { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.concept { border: 1px solid var(--line); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.concept b { font-family: var(--display); font-size: 1.02rem; }
+.done li { list-style: none; position: relative; }
+.done ul { padding-left: 1.6em; }
+.done li::before { content: ""; position: absolute; left: -1.5em; top: .3em; width: .9em; height: .9em; border: 2px solid var(--accent); border-radius: 3px; }
+/* buttons */
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.btn { font: 500 .9rem var(--mono); border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 6px; padding: 7px 12px; cursor: pointer; }
+.btn[aria-pressed="true"] { background: var(--accent); color: var(--panel); border-color: var(--accent); }
+.btn.exp { border-color: var(--hot); }
+.btn.exp.active { background: var(--hot); color: var(--panel); }
+.btn:disabled { opacity: .5; cursor: default; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--hot); outline-offset: 2px; }
+select, input[type="number"] { font: 500 .9rem var(--mono); border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 6px; padding: 6px 8px; }
+label { font-size: .92rem; }
+/* register editor */
+.bits { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; }
+.bit { display: flex; flex-direction: column; align-items: center; gap: 2px; border: 1px solid var(--line); border-radius: 6px; padding: 6px 2px; cursor: pointer; background: var(--panel); color: var(--fg); font: inherit; min-width: 0; }
+.bit .n { font: .7rem var(--mono); color: var(--muted); }
+.bit .v { font: 600 1.2rem var(--mono); }
+.bit .f { font: .58rem var(--mono); color: var(--muted); overflow-wrap: anywhere; text-align: center; line-height: 1.2; }
+.bit.on { background: var(--accent-soft); border-color: var(--accent); }
+.bit.on .v { color: var(--accent); }
+.regval { display: flex; flex-wrap: wrap; gap: 18px; align-items: baseline; font-family: var(--mono); }
+.regval .big { font-size: 1.6rem; font-weight: 600; color: var(--accent); }
+.decode { border-left: 3px solid var(--accent); padding: 4px 0 4px 12px; display: flex; flex-direction: column; gap: 4px; font-size: .95rem; }
+.target { font-family: var(--mono); font-size: .9rem; }
+.target.hit { color: var(--ok); }
+/* svg */
+figure { margin: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+figcaption { color: var(--muted); font-size: .9rem; max-width: 70ch; }
+svg { display: block; }
+svg text { fill: var(--fg); font-family: var(--mono); }
+svg .mut { fill: var(--muted); }
+svg .box { fill: var(--panel); stroke: var(--line); stroke-width: 1.5; }
+svg .chip { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 6 4; }
+svg .core1 { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.2; }
+svg .core0 { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .isrbox { fill: var(--hot-soft); stroke: var(--hot); stroke-width: 1.5; }
+svg .taskbox { fill: var(--ok-soft); stroke: var(--ok); stroke-width: 1.5; }
+svg .sensor { fill: var(--panel); stroke: var(--fg); stroke-width: 1.5; }
+svg .wire { stroke: var(--accent); stroke-width: 2.2; fill: none; }
+svg .buswire { stroke: var(--bus); stroke-width: 3; fill: none; }
+svg .flow { stroke: var(--fg); stroke-width: 1.6; fill: none; }
+svg .dash { stroke: var(--bus); stroke-width: 1.6; fill: none; stroke-dasharray: 5 4; }
+svg .ah { fill: var(--fg); } svg .ahb { fill: var(--bus); } svg .aha { fill: var(--accent); }
+svg .pin { fill: var(--accent); }
+svg .t-acc { fill: var(--accent); } svg .t-hot { fill: var(--hot); } svg .t-ok { fill: var(--ok); } svg .t-bus { fill: var(--bus); }
+/* trace lanes */
+svg .lane { stroke: var(--line); stroke-width: 1; }
+svg .sig { stroke: var(--accent); stroke-width: 2.4; fill: none; }
+svg .sigfloat { stroke: var(--muted); stroke-width: 2; fill: none; stroke-dasharray: 3 3; }
+svg .isrmark { fill: var(--hot); }
+svg .run { fill: var(--ok); opacity: .85; }
+svg .byte { fill: var(--bus-soft); stroke: var(--bus); stroke-width: 1; }
+svg .byte.data { fill: var(--bus); }
+svg .bytetxt { font-size: 9px; }
+svg .bytetxt.inv { fill: var(--panel); }
+svg .bmp { fill: var(--hot-soft); stroke: var(--hot); stroke-width: 1; }
+svg .fail { fill: var(--bad); }
+svg .delay { fill: var(--hot); opacity: .35; }
+svg .cursor { stroke: var(--bad); stroke-width: 1.5; }
+svg .grid { stroke: var(--line); stroke-width: 1; }
+svg .marker { stroke: var(--fg); stroke-width: 1; stroke-dasharray: 2 3; }
+.stepbox { font-family: var(--mono); font-size: .95rem; border-left: 3px solid var(--bad); padding: 6px 12px; min-height: 3.2em; }
+/* meter */
+.meter { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 16px; align-items: center; }
+.lcd { background: var(--console); color: var(--console-fg); border-radius: 8px; padding: 14px 18px; font: 600 2.2rem var(--mono); font-variant-numeric: tabular-nums; text-align: right; }
+.lcd small { display: block; font: 500 .75rem var(--mono); color: var(--muted); text-align: left; letter-spacing: .06em; text-transform: uppercase; }
+.formula { font-family: var(--mono); font-size: .95rem; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+/* simulator */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; }
+.tile { border: 1px solid var(--line); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.tile span { font: .72rem var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.tile b { font: 600 1.35rem var(--mono); font-variant-numeric: tabular-nums; }
+.tile i { font: normal .78rem var(--mono); color: var(--muted); }
+.tile.warn { border-color: var(--bad); background: var(--bad-soft); }
+.tile.warn b { color: var(--bad); }
+.console { background: var(--console); color: var(--console-fg); border-radius: 8px; padding: 12px 14px; font: .8rem/1.5 var(--mono); font-variant-numeric: tabular-nums; min-height: 12em; white-space: pre; overflow-x: auto; }
+.expgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.expcard { border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.expcard .left { font: .8rem var(--mono); color: var(--hot); min-height: 1.2em; }
+.turn { background: var(--hot-soft); border-color: var(--hot); }
+.turn ol { gap: 10px; }
+.predict { border: 2px solid var(--accent); }
+@media (max-width: 640px) { .meter { grid-template-columns: 1fr; } h1 { font-size: 1.6rem; } section { padding: 16px; } }
+@media (prefers-reduced-motion: no-preference) { .btn, .bit { transition: background .15s, border-color .15s; } }
+</style>
+
+<div class="wrap">
+  <header style="display:flex;flex-direction:column;gap:8px">
+    <span class="eyebrow">Equipment Monitor · T07 · §1 Measurement · §9 Timing</span>
+    <h1>From data-ready to six bytes in RAM</h1>
+    <p>In T06 you polled at 10 Hz and skipped 99 of every 100 samples. Now the MPU-6050 tells the ESP32 when each new sample is ready. The ESP32 reacts every time, 1000 times per second, and counts every sample it misses.</p>
+  </header>
+
+  <section>
+    <span class="eyebrow">Three new ideas</span>
+    <div class="concepts">
+      <div class="concept"><b>Data-ready interrupt</b><span>The sensor raises its INT wire when a new sample is in its registers, so the ESP32 does not have to ask.</span></div>
+      <div class="concept"><b>Task notification</b><span>The ISR wakes one specific task directly, like a queue that carries no data, only "go".</span></div>
+      <div class="concept"><b>Pending flag</b><span>One <code>bool</code> that the ISR sets and the task clears; it means "a sample is waiting to be read".</span></div>
+    </div>
+  </section>
+
+  <section>
+    <span class="eyebrow">The path · steps 1–4</span>
+    <h2>Who does what, on which core</h2>
+    <figure>
+      <div class="scroll">
+        <svg viewBox="0 0 900 390" width="900" height="390" role="img" aria-label="Block diagram: the MPU-6050 raises INT on GPIO10, the ISR on core 1 notifies the sampler task on core 1, the task reads six bytes over the shared I2C bus, and the read clears INT.">
+          <defs>
+            <marker id="a-fg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+            <marker id="a-bus" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="ahb"/></marker>
+            <marker id="a-acc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="aha"/></marker>
+          </defs>
+          <!-- sensors -->
+          <rect x="20" y="40" width="210" height="160" rx="8" class="sensor"/>
+          <text x="34" y="64" font-size="14" font-weight="600">MPU-6050 · 0x68</text>
+          <text x="34" y="88" font-size="11.5">samples at 1 kHz</text>
+          <text x="34" y="106" font-size="11.5" class="mut">SMPLRT_DIV 0, DLPF 184 Hz</text>
+          <text x="34" y="132" font-size="11.5">INT_PIN_CFG 0x37</text>
+          <text x="34" y="150" font-size="11.5" class="mut">push-pull, active high,</text>
+          <text x="34" y="166" font-size="11.5" class="mut">latched, any read clears</text>
+          <text x="34" y="188" font-size="11.5">INT_ENABLE 0x38 · DATA_RDY_EN</text>
+          <rect x="20" y="236" width="210" height="58" rx="8" class="sensor"/>
+          <text x="34" y="260" font-size="14" font-weight="600">BMP280 · 0x76</text>
+          <text x="34" y="281" font-size="11.5" class="mut">no INT pin, read every 6th</text>
+
+          <!-- ESP32-S3 -->
+          <rect x="290" y="18" width="592" height="352" rx="10" class="chip"/>
+          <text x="304" y="38" font-size="12" class="mut">ESP32-S3</text>
+          <rect x="306" y="48" width="380" height="270" rx="8" class="core1"/>
+          <text x="320" y="68" font-size="12" font-weight="600" class="t-acc">core 1</text>
+          <rect x="700" y="48" width="168" height="270" rx="8" class="core0"/>
+          <text x="714" y="68" font-size="12" font-weight="600" class="mut">core 0</text>
+          <text x="714" y="96" font-size="11.5">app_main</text>
+          <text x="714" y="116" font-size="11.5">status log</text>
+          <text x="714" y="136" font-size="11.5">control task</text>
+          <text x="714" y="152" font-size="11" class="mut">(later tasks)</text>
+
+          <!-- INT wire to GPIO10 -->
+          <path d="M230 100 H284" class="wire" marker-end="url(#a-acc)"/>
+          <rect x="284" y="92" width="12" height="16" rx="2" class="pin"/>
+          <text x="236" y="90" font-size="11" class="t-acc">INT ↑</text>
+          <text x="272" y="124" font-size="11" class="t-acc">GPIO10</text>
+          <path d="M296 100 H322" class="wire" marker-end="url(#a-acc)"/>
+
+          <!-- ISR -->
+          <rect x="324" y="80" width="170" height="132" rx="7" class="isrbox"/>
+          <text x="336" y="100" font-size="12.5" font-weight="600" class="t-hot">ISR (IRAM)</text>
+          <text x="336" y="122" font-size="11">t = hal_time_now_us()</text>
+          <text x="336" y="140" font-size="11">if (pending) lost++</text>
+          <text x="336" y="158" font-size="11">pending = true</text>
+          <text x="336" y="176" font-size="11">vTaskNotifyGiveFromISR</text>
+          <text x="336" y="194" font-size="11">portYIELD_FROM_ISR</text>
+
+          <!-- notify arrow -->
+          <path d="M494 120 H510" class="flow" marker-end="url(#a-fg)"/>
+          <text x="496" y="112" font-size="10" class="mut">notify</text>
+
+          <!-- sampler task -->
+          <rect x="512" y="80" width="162" height="190" rx="7" class="taskbox"/>
+          <text x="522" y="100" font-size="12.5" font-weight="600" class="t-ok">sampler · prio 10</text>
+          <text x="522" y="122" font-size="11">ulTaskNotifyTake</text>
+          <text x="522" y="138" font-size="11" class="mut">  100 ms → no_int++</text>
+          <text x="522" y="160" font-size="11">read 6 B from 0x3B</text>
+          <text x="522" y="176" font-size="11">pending = false</text>
+          <text x="522" y="198" font-size="11">error → i2c_err++</text>
+          <text x="522" y="214" font-size="11" class="mut">10 in a row →</text>
+          <text x="522" y="230" font-size="11" class="mut">  hal_i2c_bus_reset</text>
+          <text x="522" y="254" font-size="11">every 6th: BMP280</text>
+
+          <!-- install note -->
+          <text x="320" y="292" font-size="11" class="t-acc">gpio_install_isr_service() runs in the sampler task:</text>
+          <text x="320" y="308" font-size="11" class="t-acc">the ISR lives on the core that installed the service.</text>
+
+          <!-- I2C bus -->
+          <path d="M120 344 H593" class="buswire"/>
+          <path d="M593 270 V344" class="buswire"/>
+          <path d="M200 200 V344" class="buswire"/>
+          <path d="M100 294 V344" class="buswire"/>
+          <text x="236" y="336" font-size="11" class="t-bus">I2C · SDA GPIO8 · SCL GPIO9 · 400 kHz</text>
+          <path d="M215 330 V212" class="dash" marker-end="url(#a-bus)"/>
+          <text x="236" y="230" font-size="10.5" class="t-bus">the read clears INT</text>
+        </svg>
+      </div>
+      <figcaption>One sample, one round trip: INT goes up, the ISR on core 1 wakes the sampler task on core 1, the task reads over I2C, and that read pulls INT back down. The BMP280 has no INT pin, so it rides along on every 6th sample (1000 / 6 ≈ 167 reads/s, like the 166/s you measured in T05).</figcaption>
+    </figure>
+    <p class="note"><b>IRAM:</b> an ISR placed in IRAM keeps running while the flash is busy. Every function it calls must be in IRAM too. Check that for each line of the ISR box.</p>
+  </section>
+
+  <section>
+    <span class="eyebrow">Step 1 · register editor</span>
+    <h2>Build the two INT bytes</h2>
+    <p>Click the bits. Reset value of both registers: 0x00. Source: MPU-6000/6050 Register Map rev 4.2, registers 55 and 56.</p>
+    <div class="row" id="regtabs" role="group" aria-label="Register"></div>
+    <div class="bits" id="bits"></div>
+    <div class="regval"><span>value <span class="big" id="hex">0x00</span></span><span id="bin">0b00000000</span><span class="note" id="addr"></span></div>
+    <div class="decode" id="decode"></div>
+    <div class="target" id="target"></div>
+  </section>
+
+  <section>
+    <span class="eyebrow">One period, slowed down</span>
+    <h2>What 1 ms looks like on the analyzer</h2>
+    <div class="row">
+      <button class="btn" id="tr-play" type="button">Pause</button>
+      <button class="btn" id="tr-range" type="button" aria-pressed="false">Zoom to first 300 µs</button>
+      <label><input type="checkbox" id="tr-bmp"> 6th period (BMP280 read too)</label>
+    </div>
+    <figure>
+      <div class="scroll"><svg id="trace" viewBox="0 0 900 300" width="900" height="300" role="img" aria-label="Timing trace of one 1 ms period: INT high from data-ready until the read clears it, a short ISR, the task running, and the I2C bytes."></svg></div>
+      <div class="stepbox" id="tr-step" aria-live="polite"></div>
+      <figcaption>Slowed down: 1 ms of chip time takes 10 s here. Only the bus times are tied to a real measurement; the rest are labelled estimates. Your analyzer capture replaces them.</figcaption>
+    </figure>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>part of the period</th><th>value used here</th><th>where it comes from</th></tr></thead>
+        <tbody>
+          <tr><td>BMP280 read, 6 bytes on the wire (W76 FA R76 + 3 data)</td><td class="mono">143.8 µs</td><td><span class="tag meas">measured</span> your T05 capture, 54 clocks</td></tr>
+          <tr><td>MPU read, 9 bytes on the wire (W68 3B R68 + 6 data)</td><td class="mono">143.8 × 9 / 6 ≈ 215.7 µs</td><td><span class="tag der">derived</span> same bus, scaled by byte count</td></tr>
+          <tr><td>INT rise → ISR starts</td><td class="mono">≈ 2 µs</td><td><span class="tag est">estimate</span></td></tr>
+          <tr><td>ISR body</td><td class="mono">≈ 2 µs</td><td><span class="tag est">estimate</span></td></tr>
+          <tr><td>ISR end → sampler task running</td><td class="mono">≈ 10 µs</td><td><span class="tag est">estimate</span></td></tr>
+          <tr><td>driver work before the START bit</td><td class="mono">≈ 30 µs</td><td><span class="tag est">estimate</span></td></tr>
+          <tr><td>moment INT clears</td><td class="mono">after the 3rd byte ≈ 116 µs</td><td><span class="tag est">assumed</span> when the chip starts sending data; measure it</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <span class="eyebrow">Step 1 + Verified result · the meter as a stopwatch</span>
+    <h2>Average voltage on INT = time it is high</h2>
+    <p>A DC meter cannot follow a 1 kHz signal. It shows the average. If INT is high for part of each period, the average tells you how long that part is.</p>
+    <div class="meter">
+      <figure>
+        <svg id="duty" viewBox="0 0 520 150" width="100%" role="img" aria-label="One 1000 µs period of INT, high for the chosen time, then low."></svg>
+        <label for="thigh">INT high time per period: <b class="mono" id="thigh-v">116 µs</b></label>
+        <input type="range" id="thigh" min="0" max="1000" step="1" value="116">
+      </figure>
+      <div style="display:flex;flex-direction:column;gap:10px;min-width:0">
+        <div class="row">
+          <label for="vhigh">INT high level V_high</label>
+          <select id="vhigh"><option value="3.2" selected>3.2 V · measured on this GY-521</option><option value="3.3">3.3 V · ESP32 supply</option></select>
+        </div>
+        <div class="lcd"><small>meter · DC V on GPIO10</small><span id="lcd">0.336</span></div>
+        <p class="formula" id="fwd"></p>
+      </div>
+    </div>
+    <div class="row">
+      <label for="vin">Reverse: your meter shows</label>
+      <input type="number" id="vin" min="0" max="3.3" step="0.01" value="0.34" style="width:7em"><span>V</span>
+      <span class="formula" id="rev"></span>
+    </div>
+    <p class="note">3.2 V is your bench reading: the GY-521 VCC pin and its regulator's output both read 3.2 V, and GPIO10 read 3.2 V average while only the 10 Hz poll cleared INT (a first reading of 2.9 V was bad probe contact). The Verified result accepts 0.1–1.0 V and writes the formula with 3.3 V: <code>t_react = V / 3.3 V × 1000 µs</code>, compared with the latency your firmware logs (±30 %).</p>
+    <p class="note"><b>Your turn:</b> besides the meter reading, this formula needs two more numbers. Which two, and what must be true about the INT signal for each of them?</p>
+  </section>
+
+  <!-- unhide after T07 step 5 bench run (remove the hidden attribute) -->
+  <section id="loss-sim" hidden style="display:none">
+    <span class="eyebrow">Step 5 · break it on purpose</span>
+    <h2>Loss simulator</h2>
+    <p>A model of the loop from steps 2–4, using the numbers from the trace table. It prints one stats line per second, like your firmware will. Before each experiment, write down which counter you expect to move, and how fast.</p>
+    <div class="row">
+      <button class="btn" id="sim-run" type="button">Pause</button>
+      <button class="btn" id="sim-speed" type="button" aria-pressed="false">Slow motion ×1/100</button>
+      <button class="btn" id="sim-reset" type="button">Reset model (reboot)</button>
+      <label for="sim-policy">After a 100 ms timeout, the loop</label>
+      <select id="sim-policy"><option value="wait">waits again</option><option value="read">reads 6 bytes anyway</option></select>
+    </div>
+    <div class="expgrid">
+      <div class="expcard">
+        <b>(a) delay in the read path</b>
+        <div class="row"><label for="sim-n">vTaskDelay(</label><select id="sim-n"><option>1</option><option selected>2</option><option>3</option></select><span>) for 10 s</span></div>
+        <button class="btn exp" id="exp-a" type="button">Start (a)</button>
+        <span class="left" id="left-a"></span>
+      </div>
+      <div class="expcard">
+        <b>(b) SDA shorted to GND</b>
+        <span class="note">jumper on for 2 s, then removed</span>
+        <button class="btn exp" id="exp-b" type="button">Start (b)</button>
+        <span class="left" id="left-b"></span>
+      </div>
+      <div class="expcard">
+        <b>(c) INT wire pulled</b>
+        <span class="note">wire out for 2 s, then back in</span>
+        <button class="btn exp" id="exp-c" type="button">Start (c)</button>
+        <span class="left" id="left-c"></span>
+      </div>
+    </div>
+    <div class="tiles" id="tiles"></div>
+    <figure>
+      <div class="scroll"><svg id="mini" viewBox="0 0 900 150" width="900" height="150" role="img" aria-label="Live trace of the last 8 ms: GPIO10, ISR runs, I2C reads and delays."></svg></div>
+      <figcaption>Last 8 ms of the model. Pause or use slow motion to read it. Green: read OK. Red: read failed. Orange band: the delay from (a). Grey dashes: GPIO10 has no wire.</figcaption>
+    </figure>
+    <div class="console" id="console" aria-live="off"></div>
+    <p class="note">Model rules: samples = reads that worked in this second; lost, i2c_err and no_int are totals since boot. In (a) the delay sits after the I2C read and before <code>pending = false</code>. A failed read is assumed to return after 20 ms (<code>HAL_I2C_XFER_TIMEOUT_MS</code>, the worst case). The FreeRTOS tick and the MPU run on different clocks, so their phase is arbitrary. This is a model, not your bench: the task list expects about 600–700 lost/s in (a), 1500–2000 i2c_err in (b), and about 10 no_int/s with samples=0 in (c). Compare the model, then your bench, and find out why any number differs.</p>
+  </section>
+
+  <section class="done">
+    <span class="eyebrow">Done when (Verified result)</span>
+    <ul>
+      <li>60 s of stats lines in a row with <code>samples=1000±1 lost=0 i2c_err=0 no_int=0 dt_min≥950 dt_max≤1050 read_max&lt;500</code> (µs), so |dt − 1000| ≤ 50 µs.</li>
+      <li>(a) <code>lost</code> ≈ 600–700 per second while the delay is in.</li>
+      <li>(b) <code>i2c_err</code> ≈ 1500–2000 over the 2 s; <code>samples</code> back to 1000 within 2 s after the short is removed.</li>
+      <li>(c) <code>no_int</code> grows ≈ 10 per second, <code>samples=0</code>, and it recovers after the wire goes back.</li>
+      <li>Meter on GPIO10 in normal operation 0.1–1.0 V; <code>t_react = V / 3.3 V × 1000 µs</code> within ±30 % of the logged ISR-to-read latency.</li>
+      <li>Optional: scope on DBG (GPIO6), toggled in the ISR, shows a 500 Hz square wave.</li>
+    </ul>
+  </section>
+
+  <section class="turn">
+    <span class="eyebrow">Your turn</span>
+    <h2>Guiding prompts for the control questions</h2>
+    <ol>
+      <li>When you run (a), (b) and (c) on the bench, write down every counter. For each run: which number shows that samples are missing, and is it always <code>lost</code>? Look at GPIO10 on the analyzer too. The ISR only runs on a rising edge.</li>
+      <li>In the block diagram, find the line that decides where the ISR runs. What else runs on core 1, and what runs on core 0? Think about what the ISR would have to wait for if it shared a core with the log output.</li>
+      <li>Write the formula from the meter box with its units. It uses two numbers you did not measure. For each one, say what the INT signal must do for the number to be right.</li>
+      <li>Read the comment above <code>vTaskDelay</code> in <code>components/board_hal/hal_time.c</code>. Draw a line of tick interrupts 1 ms apart, mark where the delay call can land, and count to the wake-up. Then draw the same at 100 Hz.</li>
+    </ol>
+  </section>
+
+  <section class="predict">
+    <span class="eyebrow">Predict before step 1</span>
+    <h2>INT is enabled, nothing reads the MPU yet</h2>
+    <p>You have written INT_PIN_CFG and INT_ENABLE, but no ISR exists and no task reads the sensor. You put the meter on GPIO10. What voltage does it show, and why? Write a number and one sentence, then measure.</p>
+  </section>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const hex2 = v => "0x" + v.toString(16).toUpperCase().padStart(2, "0");
+const NS = "http://www.w3.org/2000/svg";
+const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* ---------- register editor (Register Map rev 4.2, registers 55 and 56) ---------- */
+const REGS = {
+  INT_PIN_CFG: { addr: 0x37, dec: 55, target: 0x30,
+    hit: "Matches T07: push-pull, active high, latched, cleared by any read.",
+    miss: "Target: push-pull, active high, latched until read, cleared by ANY read. Which bits give that?",
+    names: ["—", "I2C_BYPASS_EN", "FSYNC_INT_EN", "FSYNC_INT_LEVEL", "INT_RD_CLEAR", "LATCH_INT_EN", "INT_OPEN", "INT_LEVEL"],
+    decode(v) { return [
+      (v & 0x80) ? "INT_LEVEL = 1: active LOW (idle high, pulls low for an interrupt)." : "INT_LEVEL = 0: active HIGH (idle low, goes high for an interrupt).",
+      (v & 0x40) ? "INT_OPEN = 1: open drain (the chip can only pull low; needs a pull-up)." : "INT_OPEN = 0: push-pull (the chip drives the pin both high and low).",
+      (v & 0x20) ? "LATCH_INT_EN = 1: INT stays high until the interrupt is cleared." : "LATCH_INT_EN = 0: INT gives a 50 µs pulse.",
+      (v & 0x10) ? "INT_RD_CLEAR = 1: ANY register read clears the interrupt." : "INT_RD_CLEAR = 0: only a read of INT_STATUS (0x3A) clears it.",
+      (v & 0x0C) ? "FSYNC bits set: the FSYNC pin would also raise INT. The GY-521 does not use FSYNC." : "FSYNC_INT_EN = 0: FSYNC does not interrupt.",
+      (v & 0x02) ? "I2C_BYPASS_EN = 1: the aux I2C pins are joined to the main bus. Not used here." : "I2C_BYPASS_EN = 0" ]; } },
+  INT_ENABLE: { addr: 0x38, dec: 56, target: 0x01,
+    hit: "Matches T07: only the data-ready interrupt is on.",
+    miss: "Target: only DATA_RDY_EN on, nothing else.",
+    names: ["DATA_RDY_EN", "—", "—", "I2C_MST_INT_EN", "FIFO_OFLOW_EN", "—", "—", "—"],
+    decode(v) { return [
+      (v & 0x01) ? "DATA_RDY_EN = 1: INT fires each time a new sample is written to the data registers." : "DATA_RDY_EN = 0: no data-ready interrupt.",
+      (v & 0x10) ? "FIFO_OFLOW_EN = 1: INT also fires when the FIFO overflows (stretch task S1)." : "FIFO_OFLOW_EN = 0",
+      (v & 0x08) ? "I2C_MST_INT_EN = 1: INT also fires for the aux I2C master. Not used here." : "I2C_MST_INT_EN = 0",
+      (v & 0xE6) ? "A reserved bit is set: write 0 there." : "Reserved bits 0." ]; } }
+};
+const regVals = { INT_PIN_CFG: 0x00, INT_ENABLE: 0x00 };
+let curReg = "INT_PIN_CFG";
+function renderReg() {
+  const r = REGS[curReg], v = regVals[curReg];
+  $("regtabs").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.reg === curReg)));
+  $("bits").innerHTML = "";
+  for (let b = 7; b >= 0; b--) {
+    const el = document.createElement("button");
+    const on = (v >> b) & 1;
+    el.type = "button"; el.className = "bit" + (on ? " on" : ""); el.id = "bit-" + b;
+    el.innerHTML = `<span class="n">bit ${b}</span><span class="v">${on}</span><span class="f">${r.names[b]}</span>`;
+    el.onclick = () => { regVals[curReg] ^= (1 << b); renderReg(); };
+    $("bits").appendChild(el);
+  }
+  $("hex").textContent = hex2(v);
+  $("bin").textContent = "0b" + v.toString(2).padStart(8, "0");
+  $("addr").textContent = curReg + " · register " + r.dec + " (" + hex2(r.addr) + ")";
+  $("decode").innerHTML = r.decode(v).map(s => `<span>${s}</span>`).join("");
+  const hit = v === r.target;
+  $("target").textContent = hit ? "✓ " + r.hit : r.miss;
+  $("target").className = "target" + (hit ? " hit" : "");
+}
+Object.keys(REGS).forEach(k => {
+  const b = document.createElement("button"); b.type = "button"; b.className = "btn"; b.textContent = k; b.dataset.reg = k; b.id = "reg-" + k;
+  b.onclick = () => { curReg = k; renderReg(); }; $("regtabs").appendChild(b);
+});
+renderReg();
+
+/* ---------- one-period trace ---------- */
+const EST = { lat: 2, isr: 2, wake: 10, setup: 30, mpuBus: 143.8 * 9 / 6, bmpBus: 143.8 };
+function periodModel(withBmp) {
+  const byteUs = EST.mpuBus / 9, bByte = EST.bmpBus / 6;
+  const isrS = EST.lat, isrE = isrS + EST.isr, taskS = isrE + EST.wake, i2cS = taskS + EST.setup;
+  const bytes = ["W68", "3B", "R68", "XH", "XL", "YH", "YL", "ZH", "ZL"].map((n, i) => ({ n, s: i2cS + i * byteUs, e: i2cS + (i + 1) * byteUs, data: i >= 3 }));
+  const clear = i2cS + 3 * byteUs, mpuEnd = i2cS + 9 * byteUs, pendClr = mpuEnd + 3;
+  let bmp = [], bmpS = 0, taskE = pendClr + 3;
+  if (withBmp) {
+    bmpS = pendClr + 3 + EST.setup;
+    bmp = ["W76", "FA", "R76", "M", "L", "XL"].map((n, i) => ({ n, s: bmpS + i * bByte, e: bmpS + (i + 1) * bByte }));
+    taskE = bmpS + EST.bmpBus + 3;
+  }
+  const steps = [
+    [0, "data ready: the MPU writes a new sample and INT goes high."],
+    [isrS, "≈" + isrS + " µs · the ISR starts on core 1 (estimate)."],
+    [isrE - 0.5, "ISR: timestamp, check pending, set pending, notify, yield. Done at ≈" + isrE + " µs."],
+    [taskS, "≈" + taskS + " µs · the sampler task runs; ulTaskNotifyTake returns (estimate)."],
+    [i2cS, "≈" + i2cS + " µs · START, address 0x68 + write, register 0x3B."],
+    [i2cS + 2 * byteUs, "repeated START, address 0x68 + read."],
+    [clear, "≈" + Math.round(clear) + " µs · the chip starts sending data. Assumed: INT clears here."],
+    [mpuEnd, "≈" + Math.round(mpuEnd) + " µs · 6 data bytes in RAM (215.7 µs on the bus, derived from 143.8 µs). pending = false."]
+  ];
+  if (withBmp) steps.push([bmpS, "≈" + Math.round(bmpS) + " µs · 6th sample: BMP280 raw temperature, 143.8 µs on the bus (measured in T05)."]);
+  steps.push([taskE, "≈" + Math.round(taskE) + " µs · the task blocks in ulTaskNotifyTake. The CPU core is free until the next INT at 1000 µs."]);
+  return { isrS, isrE, taskS, taskE, i2cS, clear, mpuEnd, pendClr, bytes, bmp, steps };
+}
+const TR = { range: 1000, cur: 0, playing: !reduceMotion, bmp: false, last: 0 };
+function el(tag, attrs, text) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+const LX0 = 130, LX1 = 880;
+function drawTrace() {
+  const svg = $("trace"); svg.innerHTML = "";
+  const m = periodModel(TR.bmp), R = TR.range;
+  const X = t => LX0 + Math.min(t, R) / R * (LX1 - LX0);
+  const lanes = [["INT (GPIO10)", 50], ["ISR", 105], ["sampler task", 155], ["I2C bus", 210]];
+  lanes.forEach(([n, y]) => { svg.appendChild(el("text", { x: 10, y: y + 4, "font-size": 12 }, n)); svg.appendChild(el("line", { x1: LX0, x2: LX1, y1: y + 18, y2: y + 18, class: "lane" })); });
+  const stepUs = R === 1000 ? 100 : 50;
+  for (let t = 0; t <= R; t += stepUs) {
+    svg.appendChild(el("line", { x1: X(t), x2: X(t), y1: 255, y2: 262, class: "grid" }));
+    svg.appendChild(el("text", { x: X(t), y: 278, "font-size": 10.5, "text-anchor": "middle", class: "mut" }, t + (t === R ? " µs" : "")));
+  }
+  svg.appendChild(el("line", { x1: LX0, x2: LX1, y1: 255, y2: 255, class: "grid" }));
+  /* INT */
+  const hi = 34, lo = 66;
+  let pts = `${LX0 - 10},${lo} ${X(0)},${lo} ${X(0)},${hi} ${X(m.clear)},${hi} ${X(m.clear)},${lo} ${X(R)},${lo}`;
+  if (R >= 1000) pts = `${LX0 - 10},${lo} ${X(0)},${lo} ${X(0)},${hi} ${X(m.clear)},${hi} ${X(m.clear)},${lo} ${X(999.9)},${lo} ${X(1000)},${hi}`;
+  svg.appendChild(el("polyline", { points: pts, class: "sig" }));
+  svg.appendChild(el("text", { x: X(m.clear) + 6, y: hi + 4, "font-size": 10.5, class: "t-acc" }, "high ≈ " + Math.round(m.clear) + " µs"));
+  /* ISR */
+  const isrW = Math.max(4, X(m.isrE) - X(m.isrS));
+  svg.appendChild(el("rect", { x: X(m.isrS), y: 95, width: isrW, height: 24, class: "isrmark" }));
+  svg.appendChild(el("text", { x: X(m.isrS) + isrW + 6, y: 111, "font-size": 10.5, class: "t-hot" }, "ISR ≈ 2 µs"));
+  /* task */
+  svg.appendChild(el("rect", { x: X(m.taskS), y: 146, width: Math.max(3, X(m.taskE) - X(m.taskS)), height: 22, class: "run", rx: 2 }));
+  svg.appendChild(el("text", { x: X(m.taskS), y: 140, "font-size": 10, class: "t-ok" }, "running"));
+  if (m.pendClr <= R) {
+    svg.appendChild(el("line", { x1: X(m.pendClr), x2: X(m.pendClr), y1: 128, y2: 176, class: "marker" }));
+    svg.appendChild(el("text", { x: X(m.pendClr) + 4, y: 186, "font-size": 9.5 }, "pending=false"));
+  }
+  if (m.taskE < R) svg.appendChild(el("text", { x: X(m.taskE) + 8, y: 162, "font-size": 10.5, class: "mut" }, "blocked, waiting for the next notify"));
+  /* bytes */
+  const drawBytes = (arr, cls) => arr.forEach(b => {
+    if (b.s >= R) return;
+    const w = X(b.e) - X(b.s);
+    svg.appendChild(el("rect", { x: X(b.s), y: 200, width: Math.max(1, w - 1), height: 22, class: cls }));
+    if (w > 15) svg.appendChild(el("text", { x: X(b.s) + w / 2, y: 215, "text-anchor": "middle", class: "bytetxt" + (b.data && cls.includes("data") ? " inv" : "") }, b.n));
+  });
+  drawBytes(m.bytes.filter(b => !b.data), "byte");
+  m.bytes.filter(b => b.data).forEach(b => drawBytes([b], "byte data"));
+  drawBytes(m.bmp, "bmp");
+  svg.appendChild(el("text", { x: X(m.i2cS), y: 240, "font-size": 10, class: "t-bus" }, "MPU 6-byte read"));
+  if (m.bmp.length && m.bmp[0].s < R) svg.appendChild(el("text", { x: X(m.bmp[0].s), y: 240, "font-size": 10, class: "t-hot" }, "BMP280"));
+  if (R >= 1000) svg.appendChild(el("text", { x: X(1000) - 4, y: hi - 8, "font-size": 10, "text-anchor": "end", class: "t-acc" }, "next INT"));
+  /* cursor */
+  svg.appendChild(el("line", { x1: X(TR.cur), x2: X(TR.cur), y1: 20, y2: 255, class: "cursor", id: "tr-cursor" }));
+  let s = m.steps[0][1];
+  for (const [t, txt] of m.steps) if (TR.cur >= t) s = txt;
+  $("tr-step").textContent = "t = " + TR.cur.toFixed(1) + " µs — " + s;
+}
+function trFrame(ts) {
+  if (TR.playing) {
+    const dt = Math.min(100, ts - (TR.last || ts));
+    TR.cur += dt / 1000 * (TR.range / (TR.range === 1000 ? 10 : 6));
+    if (TR.cur > TR.range) TR.cur = 0;
+    drawTrace();
+  }
+  TR.last = ts;
+  requestAnimationFrame(trFrame);
+}
+$("tr-play").textContent = TR.playing ? "Pause" : "Play";
+$("tr-play").onclick = () => { TR.playing = !TR.playing; $("tr-play").textContent = TR.playing ? "Pause" : "Play"; };
+$("tr-range").onclick = () => { TR.range = TR.range === 1000 ? 300 : 1000; TR.cur = 0; $("tr-range").setAttribute("aria-pressed", String(TR.range === 300)); drawTrace(); };
+$("tr-bmp").onchange = e => { TR.bmp = e.target.checked; drawTrace(); };
+if (!TR.playing) TR.cur = 120;
+drawTrace();
+requestAnimationFrame(trFrame);
+
+/* ---------- duty cycle meter ---------- */
+function drawDuty() {
+  const th = +$("thigh").value, svg = $("duty"); svg.innerHTML = "";
+  const x0 = 40, x1 = 500, X = t => x0 + t / 1000 * (x1 - x0), hi = 30, lo = 100;
+  svg.appendChild(el("rect", { x: X(0), y: hi, width: Math.max(0, X(th) - X(0)), height: lo - hi, class: "byte" }));
+  svg.appendChild(el("polyline", { points: `${x0 - 20},${lo} ${X(0)},${lo} ${X(0)},${th > 0 ? hi : lo} ${X(th)},${th > 0 ? hi : lo} ${X(th)},${lo} ${X(1000)},${lo} ${X(1000)},${hi} ${X(1000) + 12},${hi}`, class: "sig" }));
+  svg.appendChild(el("text", { x: 4, y: hi + 4, "font-size": 11 }, $("vhigh").value + " V"));
+  svg.appendChild(el("text", { x: 4, y: lo + 4, "font-size": 11 }, "0 V"));
+  svg.appendChild(el("line", { x1: X(0), x2: X(1000), y1: 122, y2: 122, class: "grid" }));
+  svg.appendChild(el("text", { x: (X(0) + X(1000)) / 2, y: 140, "font-size": 11, "text-anchor": "middle", class: "mut" }, "one period: 1000 µs"));
+  if (th > 40) svg.appendChild(el("text", { x: X(th / 2), y: 70, "font-size": 11, "text-anchor": "middle", class: "t-bus" }, th + " µs"));
+  const vh = parseFloat($("vhigh").value), v = th / 1000 * vh;
+  $("thigh-v").textContent = th + " µs";
+  $("lcd").textContent = v.toFixed(3);
+  $("fwd").textContent = `V = ${th} µs / 1000 µs × ${vh} V = ${v.toFixed(3)} V`;
+}
+function drawRev() {
+  const v = parseFloat($("vin").value), vh = parseFloat($("vhigh").value);
+  $("rev").textContent = isFinite(v) ? `→ t_react = ${v} V / ${vh} V × 1000 µs = ${(v / vh * 1000).toFixed(0)} µs` : "";
+}
+$("thigh").oninput = drawDuty; $("vin").oninput = drawRev;
+$("vhigh").onchange = () => { drawDuty(); drawRev(); };
+drawDuty(); drawRev();
+
+/* ---------- loss simulator: event model of steps 2-4 ---------- */
+const M = { period: 1000, tickPhase: 437, wake: 10, setup: 30, mpuBus: 143.8 * 9 / 6, clearOff: 30 + 143.8 * 3 / 6, bmpBus: 143.8, failUs: 20000, timeoutTicks: 100, win: 8000 };
+const S = {};
+let lines = [], prevTot = { lost: 0, i2c: 0, noint: 0 };
+function tickAfter(t, n) { const k = Math.floor((t - M.tickPhase) / 1000) + 1; return M.tickPhase + (k + n - 1) * 1000; }
+function simReset() {
+  Object.assign(S, { t: 0, nextData: M.period, intLevel: false, wire: true, short: false, delayN: 0,
+    pending: false, notify: 0, task: "wait", taskAt: Infinity, timeoutAt: tickAfter(0, M.timeoutTicks),
+    readOk: false, readDur: 0, clearAt: Infinity, consec: 0, mpuOk: 0, lastOk: false,
+    lost: 0, i2c: 0, noint: 0, lastIsr: null, nextStat: 1e6,
+    sec: { samples: 0, dtMin: Infinity, dtMax: -Infinity, readMax: 0 },
+    end: { a: Infinity, b: Infinity, c: Infinity },
+    ev: { gpio: [[0, 0]], isr: [], reads: [], delays: [] } });
+  lines = ["I (0) sampler: model started, INT on GPIO10, ISR on core 1"]; prevTot = { lost: 0, i2c: 0, noint: 0 };
+  renderTiles({ samples: 0, dtMin: null, dtMax: null, readMax: 0 }); renderConsole(); updateExpUI();
+}
+function gpioLevel() { return S.wire ? (S.intLevel ? 1 : 0) : -1; }
+function pushLevel(t) { const l = gpioLevel(), a = S.ev.gpio; if (!a.length || a[a.length - 1][1] !== l) a.push([t, l]); }
+function isr(t) {
+  const ti = t + 1 + Math.random() * 3;
+  S.ev.isr.push(ti);
+  if (S.lastIsr !== null) { const dt = ti - S.lastIsr; S.sec.dtMin = Math.min(S.sec.dtMin, dt); S.sec.dtMax = Math.max(S.sec.dtMax, dt); }
+  S.lastIsr = ti;
+  if (S.pending) S.lost++;
+  S.pending = true; S.notify++;
+  if (S.task === "wait" && S.taskAt === Infinity) S.taskAt = ti + M.wake;
+}
+function enterWait(t) {
+  S.task = "wait";
+  if (S.notify > 0) { S.taskAt = t + 2; } else { S.taskAt = Infinity; S.timeoutAt = tickAfter(t, M.timeoutTicks); }
+}
+function startRead(t) {
+  S.task = "read"; S.readOk = !S.short;
+  S.readDur = S.readOk ? M.setup + M.mpuBus + Math.random() * 4 : M.failUs;
+  S.taskAt = t + S.readDur;
+  if (S.readOk) S.clearAt = t + M.clearOff;
+  S.ev.reads.push({ s: t, e: t + S.readDur, ok: S.readOk, kind: "mpu" });
+}
+function readDone(t) {
+  S.lastOk = S.readOk;
+  if (S.readOk) { S.sec.samples++; S.mpuOk++; S.consec = 0; S.sec.readMax = Math.max(S.sec.readMax, S.readDur); }
+  else {
+    S.i2c++; S.consec++;
+    if (S.consec >= 10) { lines.push(`W (${Math.round(t / 1000)}) sampler: 10 I2C errors in a row -> hal_i2c_bus_reset()`); S.consec = 0; }
+  }
+  if (S.delayN > 0) { S.task = "delay"; S.taskAt = tickAfter(t, S.delayN); S.ev.delays.push({ s: t, e: S.taskAt }); }
+  else afterRead(t);
+}
+function afterRead(t) {
+  S.pending = false;
+  if (S.lastOk && S.mpuOk % 6 === 0) {
+    const ok = !S.short, dur = ok ? M.setup + M.bmpBus : M.failUs;
+    S.task = "bmp"; S.bmpOk = ok; S.taskAt = t + dur;
+    S.ev.reads.push({ s: t, e: t + dur, ok, kind: "bmp" });
+  } else enterWait(t);
+}
+function statLine(t) {
+  const s = S.sec, dtOk = s.dtMax >= 0 && isFinite(s.dtMin);
+  const f = v => dtOk ? Math.round(v) : "-";
+  lines.push(`I (${Math.round(t / 1000)}) sampler: samples=${s.samples} lost=${S.lost} i2c_err=${S.i2c} no_int=${S.noint} dt_min=${f(s.dtMin)} dt_max=${f(s.dtMax)} read_max=${Math.round(s.readMax)}`);
+  if (lines.length > 14) lines = lines.slice(-14);
+  renderTiles({ samples: s.samples, dtMin: dtOk ? s.dtMin : null, dtMax: dtOk ? s.dtMax : null, readMax: s.readMax });
+  renderConsole();
+  S.sec = { samples: 0, dtMin: Infinity, dtMax: -Infinity, readMax: 0 };
+}
+function nextEvent() {
+  return Math.min(S.nextData, S.taskAt, S.task === "wait" && S.taskAt === Infinity ? S.timeoutAt : Infinity,
+    S.clearAt, S.nextStat, S.end.a, S.end.b, S.end.c);
+}
+function advance(to) {
+  let guard = 0;
+  while (guard++ < 200000) {
+    const nt = nextEvent();
+    if (nt > to) break;
+    S.t = nt;
+    if (nt === S.end.a) { S.end.a = Infinity; S.delayN = 0; lines.push(`I (${Math.round(nt / 1000)}) -- (a) delay removed`); updateExpUI(); continue; }
+    if (nt === S.end.b) { S.end.b = Infinity; S.short = false; lines.push(`I (${Math.round(nt / 1000)}) -- (b) short removed`); updateExpUI(); continue; }
+    if (nt === S.end.c) { S.end.c = Infinity; S.wire = true; pushLevel(nt); lines.push(`I (${Math.round(nt / 1000)}) -- (c) INT wire back in`); if (S.intLevel) isr(nt); updateExpUI(); continue; }
+    if (nt === S.clearAt) { S.clearAt = Infinity; if (S.intLevel) { S.intLevel = false; pushLevel(nt); } continue; }
+    if (nt === S.nextData) {
+      S.nextData += M.period;
+      if (!S.intLevel) { S.intLevel = true; pushLevel(nt); if (S.wire) isr(nt); }
+      continue;
+    }
+    if (nt === S.nextStat) { S.nextStat += 1e6; statLine(nt); continue; }
+    if (nt === S.taskAt) {
+      if (S.task === "wait") { S.notify = 0; startRead(nt); }
+      else if (S.task === "read") readDone(nt);
+      else if (S.task === "delay") afterRead(nt);
+      else if (S.task === "bmp") { if (!S.bmpOk) S.i2c++; enterWait(nt); }
+      continue;
+    }
+    if (S.task === "wait" && nt === S.timeoutAt) {
+      S.noint++;
+      if ($("sim-policy").value === "read") startRead(nt);
+      else S.timeoutAt = tickAfter(nt, M.timeoutTicks);
+      continue;
+    }
+    break;
+  }
+  S.t = to;
+  const cut = to - M.win - 500;
+  S.ev.isr = S.ev.isr.filter(x => x > cut);
+  S.ev.reads = S.ev.reads.filter(r => r.e > cut);
+  S.ev.delays = S.ev.delays.filter(r => r.e > cut);
+  const g = S.ev.gpio; while (g.length > 1 && g[1][0] < cut) g.shift();
+}
+function renderTiles(s) {
+  const d = (k, v) => v - prevTot[k];
+  const items = [
+    ["samples", s.samples, "this second", s.samples < 990],
+    ["lost", S.lost, "+" + d("lost", S.lost) + " /s", d("lost", S.lost) > 0],
+    ["i2c_err", S.i2c, "+" + d("i2c", S.i2c) + " /s", d("i2c", S.i2c) > 0],
+    ["no_int", S.noint, "+" + d("noint", S.noint) + " /s", d("noint", S.noint) > 0],
+    ["dt_min", s.dtMin === null ? "–" : Math.round(s.dtMin), "µs", s.dtMin !== null && s.dtMin < 950],
+    ["dt_max", s.dtMax === null ? "–" : Math.round(s.dtMax), "µs", s.dtMax !== null && s.dtMax > 1050],
+    ["read_max", Math.round(s.readMax), "µs", s.readMax >= 500]
+  ];
+  prevTot = { lost: S.lost, i2c: S.i2c, noint: S.noint };
+  $("tiles").innerHTML = items.map(([n, v, u, w]) => `<div class="tile${w ? " warn" : ""}"><span>${n}</span><b>${v}</b><i>${u}</i></div>`).join("");
+}
+function renderConsole() { $("console").textContent = lines.join("\n"); }
+function drawMini() {
+  const svg = $("mini"); svg.innerHTML = "";
+  const t1 = S.t, t0 = t1 - M.win, x0 = 110, x1 = 890, X = t => x0 + (t - t0) / M.win * (x1 - x0);
+  [["GPIO10", 30], ["ISR", 68], ["I2C read", 100], ["delay", 130]].forEach(([n, y]) => svg.appendChild(el("text", { x: 8, y: y + 4, "font-size": 11 }, n)));
+  /* GPIO10 */
+  const hi = 18, lo = 42, g = S.ev.gpio;
+  let pts = [], dashes = [];
+  for (let i = 0; i < g.length; i++) {
+    const s = Math.max(g[i][0], t0), e = i + 1 < g.length ? g[i + 1][0] : t1;
+    if (e < t0) continue;
+    const l = g[i][1];
+    if (l < 0) { dashes.push([X(s), X(e)]); pts.push(`${X(s)},${lo}`, `${X(e)},${lo}`); continue; }
+    const y = l ? hi : lo;
+    pts.push(`${X(s)},${y}`, `${X(e)},${y}`);
+  }
+  svg.appendChild(el("polyline", { points: pts.join(" "), class: "sig" }));
+  dashes.forEach(([a, b]) => svg.appendChild(el("line", { x1: a, x2: b, y1: lo - 12, y2: lo - 12, class: "sigfloat" })));
+  S.ev.isr.forEach(ti => { if (ti >= t0) svg.appendChild(el("rect", { x: X(ti) - 1, y: 58, width: 3, height: 18, class: "isrmark" })); });
+  S.ev.reads.forEach(r => {
+    const s = Math.max(r.s, t0), e = Math.min(r.e, t1); if (e <= s) return;
+    svg.appendChild(el("rect", { x: X(s), y: 90, width: Math.max(1.5, X(e) - X(s)), height: 18, class: r.ok ? (r.kind === "bmp" ? "bmp" : "run") : "fail" }));
+  });
+  S.ev.delays.forEach(r => {
+    const s = Math.max(r.s, t0), e = Math.min(r.e, t1); if (e <= s) return;
+    svg.appendChild(el("rect", { x: X(s), y: 120, width: X(e) - X(s), height: 18, class: "delay" }));
+  });
+  svg.appendChild(el("text", { x: x1, y: 148, "font-size": 10, "text-anchor": "end", class: "mut" }, "now (uptime " + (t1 / 1e6).toFixed(3) + " s)"));
+  svg.appendChild(el("text", { x: x0, y: 148, "font-size": 10, class: "mut" }, "−8 ms"));
+}
+function updateExpUI() {
+  const now = S.t;
+  [["a", 10], ["b", 2], ["c", 2]].forEach(([k]) => {
+    const on = S.end[k] !== Infinity;
+    $("exp-" + k).classList.toggle("active", on);
+    $("exp-" + k).textContent = on ? "Running…" : "Start (" + k + ")";
+    $("exp-" + k).disabled = on;
+    $("left-" + k).textContent = on ? ((S.end[k] - now) / 1e6).toFixed(1) + " s left" : "";
+  });
+}
+const SIM = { run: true, speed: 1, last: 0 };
+function simFrame(ts) {
+  const dtReal = Math.min(100, ts - (SIM.last || ts)); SIM.last = ts;
+  if (SIM.run) { advance(S.t + dtReal * 1000 * SIM.speed); drawMini(); updateExpUI(); }
+  requestAnimationFrame(simFrame);
+}
+$("exp-a").onclick = () => { S.delayN = +$("sim-n").value; S.end.a = S.t + 10e6; lines.push(`I (${Math.round(S.t / 1000)}) -- (a) vTaskDelay(${S.delayN}) added to the read path`); renderConsole(); updateExpUI(); };
+$("exp-b").onclick = () => { S.short = true; S.end.b = S.t + 2e6; lines.push(`I (${Math.round(S.t / 1000)}) -- (b) SDA shorted to GND`); renderConsole(); updateExpUI(); };
+$("exp-c").onclick = () => { S.wire = false; pushLevel(S.t); S.end.c = S.t + 2e6; lines.push(`I (${Math.round(S.t / 1000)}) -- (c) INT wire pulled`); renderConsole(); updateExpUI(); };
+$("sim-run").onclick = () => { SIM.run = !SIM.run; $("sim-run").textContent = SIM.run ? "Pause" : "Run"; };
+$("sim-speed").onclick = () => { SIM.speed = SIM.speed === 1 ? 0.01 : 1; $("sim-speed").setAttribute("aria-pressed", String(SIM.speed !== 1)); };
+$("sim-reset").onclick = () => simReset();
+simReset();
+advance(2.2e6); drawMini(); updateExpUI();
+requestAnimationFrame(simFrame);
+</script>

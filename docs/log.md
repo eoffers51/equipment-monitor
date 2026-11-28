@@ -277,3 +277,57 @@ The smallest range gives the most counts per g, so the biggest squares. The sums
 
 **3. Why choose the gyro PLL as the clock source when the project only uses the accelerometer in active mode?**
 The PLL is more stable than the internal oscillator. The 1 kHz samples are timed from this clock, so with an unstable clock the sample interval jitters and can break the §9 limit of 50 µs.
+
+## T07 Data-ready interrupt → sampler task, jitter, lost samples (2026-11-28)
+
+### Results
+
+INT setup read back at boot: `int_pin_cfg=0x30 int_enable=0x01` (active high, push-pull, latched, cleared by any read; DATA_RDY_EN).
+
+**Meter on GPIO10:**
+
+| Situation | Formula | Calculation | Meter |
+|---|---|---|---|
+| Only the 10 Hz poll clears INT (prediction ≈ 3.3 V) | duty × V_high | 0.99 × 3.2 V = 3.17 V | 3.2 V (a first 2.9 V was bad probe contact) |
+| GY-521 VCC pin, LDO in / out | | | 3.2 V, 3.2 / 3.2 V |
+| Normal 1 kHz run (prediction 0.15 V) | t_high = V / V_high × 1000 µs | 0.51 / 3.2 × 1000 | 0.51 V → 159 µs |
+
+V_high is the GY-521's own supply (3.2 V), not 3.3 V. ISR → read start is `lat_avg` = 12 µs, so INT clears ≈ 147 µs into the read. Estimate: 12 + 97 µs driver overhead + 3 bytes × 22.5 µs ≈ 177 µs → the meter is −10 %, within ±30 %.
+
+**60 s run** (62 stats lines):
+
+| Item | Target (amended) | Measured | |
+|---|---|---|---|
+| samples | 10⁶ / dt_avg ± 1 = 1001.4 ± 1 | 1001 … 1002 | ✅ |
+| lost / i2c_err / no_int | 0 | 0 / 0 / 0 | ✅ |
+| dt_min … dt_max | ≥ 950 … ≤ 1050 µs | 994 … 1001 µs | ✅ |
+| read_max | < 500 µs | 343 … 409 µs (avg ≈ 300) | ✅ |
+| free heap | flat | 383812 from 10 s to 60 s | ✅ |
+
+| Quantity | Formula | Calculation | Result |
+|---|---|---|---|
+| MPU sample rate | 10⁶ / dt_avg | 10⁶ / 998.64 µs | 1001.4 Hz |
+| Clock error | (rate − 1000) / 1000 | 1.4 / 1000 | +0.14 % |
+
+**Problems found on the bench and how they were fixed** (most of them predicted or explained by the learner first):
+
+| Seen | Cause | Fix |
+|---|---|---|
+| 10–13 wake-ups/s with only the poll; `dt_min` ≈ 999 | latched INT: one edge per clear; a poll burst that straddles a new sample clears twice | — (expected) |
+| `samples=0 no_int=10` from boot | INT went high before the ISR was enabled: no edge ever | recovery read on every 100 ms timeout |
+| `dt_max` 4–5 ms | `ESP_LOGI` inside the sampler | report through a 1-slot static queue, printed by app_main on core 0 |
+| `read_max` 450–630 µs, slowest read always 5–6 ms after the print | the shared flash cache (moving the I2C interrupt to core 1 alone did not help) | `CONFIG_I2C_ISR_IRAM_SAFE=y` → read_max ≈ 370 µs |
+
+**Loss experiments:**
+
+| Experiment | Measured | |
+|---|---|---|
+| (a) `vTaskDelay(2)` in the read path | pending flag: samples 461, `lost` 38–70. After counting dt gaps: `samples=461 lost=539`, `samples=462 lost=541` (sum ≈ 1001) | ✅ amended |
+| (b) SDA → GND ≈ 3.3 s | `i2c_err` 7–9 /s (32 total), `no_int` 7–9 /s, about 3 bus resets; `samples=1002` in the first full second after removal | ✅ amended |
+| (c) INT wire pulled ≈ 3 s (prediction: no_int 10, samples 0, recovers) | `no_int=10`, `samples=0`, recovery in the 2nd second. Contact bounce on pull/reinsert: dt_min 78 / 206 / 394 µs, `ovr` up to 12 | ✅ |
+
+Not done: optional DBG square wave. Lint: clang-tidy, 0 findings in project code.
+
+### Control questions
+
+Skipped at the learner's request on 2026-11-28; still to be answered in the learner's own words.

@@ -5,3 +5,7 @@ CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 CONFIG_FREERTOS_HZ=1000
 # PSRAM off: nothing needs it, and GPIO35-37 stay reserved (docs/pins.md).
 # CONFIG_SPIRAM is not set
+# T07: the I2C driver's command functions in IRAM, not only its ISR. Without it, logging on core 0
+# pushed them out of the shared flash cache and 1-2 MPU reads per second took ~510-630 us instead
+# of ~300 (measured: slowest read always ~6 ms after the stats print). With it: read_max ~370 us.
+CONFIG_I2C_ISR_IRAM_SAFE=y

@@ -4,6 +4,8 @@
 
 /* §1: accelerometer sample rate in active mode. */
 #define APP_SAMPLE_RATE_HZ 1000U
+/* Nominal sample period in µs, for counting lost samples from timestamp gaps (sampler_task.c). */
+#define APP_SAMPLE_PERIOD_US ((int64_t)(1000000U / APP_SAMPLE_RATE_HZ))
 
 /* §2 / constraint 4: length of one analysis window. */
 #define APP_WINDOW_MS 50U
@@ -42,24 +44,8 @@ _Static_assert((APP_SAMPLE_RATE_HZ * APP_WINDOW_MS) % 1000U == 0U, "window must 
 _Static_assert(APP_I2C_SCAN_FIRST_ADDR <= APP_I2C_SCAN_LAST_ADDR && APP_I2C_SCAN_LAST_ADDR <= 0x7FU,
                "scan range must be a valid 7-bit address range");
 
-/* T05 temporary temperature task (temp_rate_task in main.c); the T07 sampler task replaces it.
- * Period: one raw temperature read every 6 ms. With CONFIG_FREERTOS_HZ=1000 that is exactly 6 ticks.
- * Stack in BYTES: ESP-IDF's xTaskCreate takes bytes, not words like vanilla FreeRTOS
- * (freertos/task.h, usStackDepth). ESP_LOGI's printf-style formatting is the deepest call here,
- * and 3 KB leaves room for it.
- * Priority 2: one above app_main (ESP_TASK_MAIN_PRIO = 1, esp_task.h), so app_main's status log
- * can never make a read late. */
-#define APP_TEMP_TASK_PERIOD_MS 6U
-#define APP_TEMP_TASK_STACK_BYTES 3072U
-#define APP_TEMP_TASK_PRIO 2U
-
-/* T06 step 3, TEMPORARY: the accelerometer is polled at 10 Hz from the app_main loop (polling is
- * allowed only in this bring-up task; T07 replaces it with the data-ready interrupt at 1 kHz).
- * The chip still makes 1000 samples per second; this only picks one in every 100 for the log. */
-#define APP_MPU_POLL_PERIOD_MS 100U
-
 /* T06: zero-g offsets of THIS GY-521's accelerometer, in raw counts at +-2 g, subtracted before
- * the magnitude. Measured 2026-11-28 with a two-point test per axis (board flat / chip down, and
+ * the magnitude (sampler_task.c, once-a-second sanity line). Measured 2026-11-28 with a two-point test per axis (board flat / chip down, and
  * the four edges): offset = (reading with the axis up + reading with the axis down) / 2.
  *   x: (16956 + -15750) / 2 = +603   (+0.037 g)
  *   y: (16278 + -16437) / 2 =  -80   (-0.005 g, rounded from -79.5)
@@ -69,6 +55,23 @@ _Static_assert(APP_I2C_SCAN_FIRST_ADDR <= APP_I2C_SCAN_LAST_ADDR && APP_I2C_SCAN
 #define APP_MPU_OFFSET_X 603
 #define APP_MPU_OFFSET_Y (-80)
 #define APP_MPU_OFFSET_Z 2541
+
+/* T07 sampler task (main/sampler_task.c, ADR-001).
+ * Core 1: logging, app_main and (later) the control task stay on core 0, so they cannot delay the
+ *   data-ready ISR or the read. The ISR follows the task's core (installed from the task).
+ * Priority 10: above everything of ours (temp task 2, app_main 1) and below the IDF's own system
+ *   tasks that must not be starved (esp_timer 22, ipc 24).
+ * Timeout 100 ms: 100 missing samples in a row means INT is dead (wire, sensor), counted as no_int.
+ * Stats once per second (T07 step 4). */
+#define APP_SAMPLER_CORE 1
+#define APP_SAMPLER_PRIO 10U
+#define APP_SAMPLER_STACK_BYTES 4096U /* boot logging runs in this task too; checked via stack_free */
+#define APP_SAMPLER_INT_TIMEOUT_MS 100U
+#define APP_SAMPLER_STATS_PERIOD_MS 1000U
+/* BMP280 raw temperature on every 6th good sample: 1000 / 6 = 166.7 Hz, the T05 rate (§1 >= 50 Hz). */
+#define APP_SAMPLER_TEMP_EVERY 6U
+/* MPU read failures in a row before hal_i2c_bus_reset() (T07 step 3). */
+#define APP_SAMPLER_ERR_STREAK_RESET 10U
 
 /* Period of the app_main loop. Timing inside the loop comes from the µs clock, not from
  * counting loops, so this only sets how quickly a change is noticed (at most this late). */
