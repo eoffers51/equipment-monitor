@@ -4,8 +4,8 @@ Claude's handoff notes between sessions. This is separate from `docs/log.md`, wh
 Keep **Current state** short and up to date. Add new entries at the top of **History**, 3–6 lines each.
 
 ## Current state
-- **T06 done** (2026-11-28, uncommitted). Next: T07 data-ready interrupt → sampler task, jitter, lost samples.
-- **Machine is now Linux**: board on `/dev/ttyACM0` (opening the port RESETS the board: capture after the user has placed it), ESP-IDF **v6.1.1** installed with eim (user chose "latest"). Activate: `source ~/.espressif/tools/activate_idf_v6.1.1.sh`, then `python $IDF_PATH/tools/idf.py ...` (the `idf.py` alias does not work in a non-interactive shell); clang-check additionally needs `export PATH=$IDF_PATH/tools:$PATH`. sdkconfig + build/ regenerated for v6.1.1. **CLAUDE.md still says v6.0.2 / PowerShell / COM5: ask the user before updating it.**
+- **T06 done** (2026-11-28, commit 3fa24dd pushed). Next: T07 data-ready interrupt → sampler task, jitter, lost samples.
+- **Machine is now Linux**: board on `/dev/ttyACM0` (opening the port RESETS the board: capture after the user has placed it), ESP-IDF **v6.1.1** installed with eim (user chose "latest"). Activate: `source ~/.espressif/tools/activate_idf_v6.1.1.sh`, then `python $IDF_PATH/tools/idf.py ...` (the `idf.py` alias does not work in a non-interactive shell); clang-check additionally needs `export PATH=$IDF_PATH/tools:$PATH`. sdkconfig + build/ regenerated for v6.1.1. CLAUDE.md updated for Linux/v6.1.1 (host_test has no bash runner yet).
 - `mpu6050` driver (components/mpu6050, REQUIRES board_hal): `mpu6050_init(dev, &who)` (ID 0x68 → 0x80 reset → 100 ms → 0x01, read back all 8 bits), `mpu6050_configure(dev, MPU6050_DLPF_184HZ, 0, MPU6050_ACCEL_2G)` (each write read back with reserved-bit masks), `mpu6050_read_setup(dev, &setup)`, `mpu6050_read_accel(dev, &x,&y,&z)` (6-byte burst, big-endian, int16). `MPU6050_ERR_READBACK` = ESP_ERR_NOT_FINISHED, `MPU6050_COUNTS_PER_G_2G` 16384. WHO_AM_I define moved out of app_config.h (done).
 - **This GY-521 has a z offset of +2541 counts (+0.155 g)**; offsets x +603 / y -80 / z +2541, sensitivities 16353 / 16358 / 16659 (six-position test, docs/log.md). `APP_MPU_OFFSET_X/Y/Z` in app_config.h, subtracted in main/ only (driver stays raw).
 - TEMPORARY 10 Hz poll `mpu6050_poll_once()` in the app_main loop (`APP_MPU_POLL_PERIOD_MS`), logs raw + corrected + mag. Two bus users now (temp_rate_task + poll): error-counter race accepted until T07's single sampler.
@@ -28,12 +28,12 @@ Keep **Current state** short and up to date. Add new entries at the top of **His
 
 ## History
 
-### 2026-11-28 — T06 MPU-6050 (done, uncommitted)
+### 2026-11-28 — T06 MPU-6050 (done, 3fa24dd)
 - Moved to Linux; installed ESP-IDF v6.1.1 (user: "install latest"). Recall R027 (400 kHz vs reads/s) repeated the 400000-per-second misconception, then answered 166 correctly.
 - User asked "do it for me" for the driver, the 10 Hz poll and the offset correction; each explained as a lesson. Learner: reset byte 0x80 (correct), why bit 7 is compared (got it after the 0x81 nudge), int16 overflow of x - offset (correct).
 - Bench (Claude captured the serial log, board placed by the user): raw flat mag 1.17 g; flip test → offset (learner chose A after a filled-in table); six-position calibration; corrected 0.998–1.013 g in all five positions; tap peak 1.474 g (1 of 86 samples > 1.3 g).
 - CQ1–3 saved in docs/log.md. Misconception: gave 1 073 741 824 (32768²) as LSB/g; asked for the CQ2 answer once (declined, step shrunk).
-- Open: commit; CLAUDE.md update for Linux/v6.1.1. Recall R028–R031 added.
+- Committed + pushed 3fa24dd; CLAUDE.md updated for Linux/v6.1.1. Recall R028–R031 added.
 
 ### 2026-11-10 — logic-analyzer skill
 - Walked through one PulseView-decoded temperature read (S W76 FA Sr R76 7E F4 00 N P -> adc_T 0x7EF40 -> 22.79 °C). Learner first said the sensor ACKs the read bytes; after the hint "the receiver ACKs" answered correctly (master ACKs 7E/F4, NACKs the last byte to stop). Candidate recall item: who ACKs in a read and why the last byte is NACKed.
