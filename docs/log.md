@@ -331,3 +331,29 @@ Not done: optional DBG square wave. Lint: clang-tidy, 0 findings in project code
 ### Control questions
 
 Skipped at the learner's request on 2026-11-28; still to be answered in the learner's own words.
+
+## T08 Analysis: dynamic RMS, temperature mean, blue load LED (2026-11-29)
+
+### Results
+
+Host tests: 19 pass (12 new in `test_analysis.c`), `-std=c11 -Wall -Wextra -Werror`.
+50 Hz sine, 1000 LSB: RMS 705.7 LSB (expected 707.1, −0.2 %), 43 mg; same with +16384 DC.
+Mutation check: without seeding, the first window of a still board reads 908 mg.
+
+| Item | Target | Measured | |
+|---|---|---|---|
+| vib_rms_mg at rest (15 s) | ≤ 10 | 5–6 (max window 7) | ✅ |
+| vib_rms_mg shaking | ≥ 200 | windows 539 / 678 / 973 | ✅ |
+| temperature at rest | ±0.1 °C | 21.28–21.30 °C | ✅ |
+| blue LED at rest / shaking | dark / bright | duty 0 / 255, seen "bright and steady" | ✅ |
+| heap | flat | 380044 over 130 s | ✅ |
+
+Prediction at rest: "about 10 mg, sensor noise is never zero" → 5–6 mg measured.
+At rest with duty = rms × 255 / 400 the LED was faintly visible (duty 3) → noise floor:
+duty = max(0, rms − 10) × 255 / 390. Spot-check: 38 → 18, 157 → 96, 125 → 75.
+Taps: max 110 / 76 mg in one window. Typing on the table: 8–25 mg.
+Open: sampler read_max rose to 441–497 µs (T07: 343–409), still < 500.
+
+### Control questions
+
+Deferred to the end of the project (learner's decision, 2026-11-29).

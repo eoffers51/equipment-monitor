@@ -4,7 +4,8 @@ Claude's handoff notes between sessions. This is separate from `docs/log.md`, wh
 Keep **Current state** short and up to date. Add new entries at the top of **History**, 3–6 lines each.
 
 ## Current state
-- **T07 closed** (2026-11-28, commit a5de79a pushed) at the user's request with **CQ1-4 skipped, still owed**: the user asked Claude to write the answers; declined (CLAUDE.md rule). Ask CQ1-4 as recall at the start of the next session, add the answers to docs/log.md T07 after approval. Next task: T08 analysis. TASKS.md T07 amended (samples = 10^6/dt_avg, lost from dt gaps, exp b numbers, meter V_high, CQ1/CQ4 wording).
+- **Control questions deferred to the end of the project** (user's decision 2026-11-29): owed so far T07 CQ1-4, T08 CQ1-3 (CQ1 partly worked: sideways 50 mg → 1.2 mg, along z → 50 mg, conclusion sentence missing). Don't ask them per task or as recall; process them all after T18.
+- **T08 closed** (2026-11-29). Next task: **T09 thresholds** (hysteresis + 200 ms qualification). Explainer T08: https://claude.ai/artifact/ESZcAvug56MDJyVMF7BEqD (docs/explainers/T08.html). `analysis` API: `analysis_init(&a, rate, window_ms)`, `analysis_feed_accel(&a, int32 x,y,z)` (offset-corrected), `analysis_feed_temp`, `analysis_window_ready(&a, &res)` → rms_mg / rms_lsb / temp_mean_centi / n_accel / n_temp; float EMA α=1/256 seeded with first sample. `main/control_task.c` (core 0, prio 5, static 8-slot queue, `control_post` never waits, logs per 20 windows, sets blue duty with 10 mg noise floor). Bench: rest 5-6 mg, shake up to 973, heap 380044 flat, control stack_free 1044/3072. Open: sampler read_max 441-497 µs (rising since LEDC writes; test by skipping hal_ledc_set_duty). Host tests: `host_test/run_tests.sh` (19 pass).
 - **Machine is now Linux**: board on `/dev/ttyACM0` (opening the port RESETS the board: capture after the user has placed it), ESP-IDF **v6.1.1** installed with eim (user chose "latest"). Activate: `source ~/.espressif/tools/activate_idf_v6.1.1.sh`, then `python $IDF_PATH/tools/idf.py ...` (the `idf.py` alias does not work in a non-interactive shell); clang-check additionally needs `export PATH=$IDF_PATH/tools:$PATH`. sdkconfig + build/ regenerated for v6.1.1. CLAUDE.md updated for Linux/v6.1.1 (host_test has no bash runner yet).
 - `mpu6050` driver (components/mpu6050, REQUIRES board_hal): `mpu6050_init(dev, &who)` (ID 0x68 → 0x80 reset → 100 ms → 0x01, read back all 8 bits), `mpu6050_configure(dev, MPU6050_DLPF_184HZ, 0, MPU6050_ACCEL_2G)` (each write read back with reserved-bit masks), `mpu6050_read_setup(dev, &setup)`, `mpu6050_read_accel(dev, &x,&y,&z)` (6-byte burst, big-endian, int16). `MPU6050_ERR_READBACK` = ESP_ERR_NOT_FINISHED, `MPU6050_COUNTS_PER_G_2G` 16384. WHO_AM_I define moved out of app_config.h (done).
 - **This GY-521 has a z offset of +2541 counts (+0.155 g)**; offsets x +603 / y -80 / z +2541, sensitivities 16353 / 16358 / 16659 (six-position test, docs/log.md). `APP_MPU_OFFSET_X/Y/Z` in app_config.h, subtracted in main/ only (driver stays raw).
@@ -26,6 +27,13 @@ Keep **Current state** short and up to date. Add new entries at the top of **His
 - Learner background to build on: Lesson 1.3 (components, Unity host tests, debounced button), Lesson 2.3 (superloop, `static const` config), dental curing light (gptimer 1 kHz ISR, shift-register debounce, ISR → queue → FSM task, reset-reason logging, power stage). New here: I2C, sensor registers, interrupts from a sensor, RMS/hysteresis, RTC RAM, task watchdog, light/deep sleep, LEDC.
 
 ## History
+
+### 2026-11-29 — T08 (closed)
+- Cp3-5 written by Claude on request; bench passed (see docs/log.md T08). User decisions: 10 mg LED noise floor (TASKS.md amended), all CQs deferred to project end. Log entry approved; committed + pushed.
+- T07 CQs skipped again at the user's request. Prediction at-rest RMS: (c) ~10 mg ("sensor noise is never zero").
+- Linux host-test runner `host_test/run_tests.sh` added (7/7 pass); CLAUDE.md updated.
+- Checkpoint 2 tests written by Claude on request; open question to the learner: what breaks if the window also resets est[] (mutation 4 shows it).
+- Learner found the integer-EMA trap (184/256 = 0, est stuck), chose float (option A) over Q8 fixed point. Checkpoint 1 written by Claude on request.
 
 ### 2026-11-28 — T07 (closed, CQs owed)
 - Recall R030 skipped at the user's request (answer given; still due 2026-11-29).

@@ -11,10 +11,13 @@
 #include "esp_err.h"
 #include "esp_log.h"
 
+#include "analysis.h"
 #include "app_config.h"
 #include "bmp280.h"
 #include "bmp280_calc.h"
 #include "board_pins.h"
+#include "control_task.h"
+#include "events.h"
 #include "hal_gpio.h"
 #include "hal_i2c.h"
 #include "hal_time.h"
@@ -31,6 +34,9 @@ static sampler_config_t s_cfg;
  * C does not allow converting a function pointer to void * and back. */
 static sampler_boot_fn_t s_boot;
 static TaskHandle_t s_task; /* for the stack check from the logging side */
+/* T08: gravity removal + window RMS + temperature mean. Static, not on the stack: 48 bytes the task
+ * keeps forever, and only this task touches it. */
+static analysis_t s_analysis;
 
 /* Per-second statistics, reset after every stats line, so each line describes one second.
  * Only this task touches them: no lock needed. */
@@ -132,6 +138,7 @@ static void sampler_task(void *arg)
              PIN_MPU_INT);
 
     const bool have_bmp = (s_cfg.bmp != HAL_I2C_DEV_INVALID);
+    analysis_init(&s_analysis, APP_SAMPLE_RATE_HZ, APP_WINDOW_MS);
     sampler_stats_t st;
     stats_reset(&st);
     uint32_t overruns_logged = 0U; /* the ISR's counter is cumulative; the line shows the step */
@@ -185,6 +192,10 @@ static void sampler_task(void *arg)
                 if (t1 - t0 > st.read_max_us) {
                     st.read_max_us = t1 - t0;
                 }
+                /* T08: offsets subtracted in int32 (z - 2541 can leave the int16 range), then analysed.
+                 * A window is 50 GOOD samples: a lost one makes the window a little longer, not wrong. */
+                analysis_feed_accel(&s_analysis, (int32_t)x - APP_MPU_OFFSET_X, (int32_t)y - APP_MPU_OFFSET_Y,
+                                    (int32_t)z - APP_MPU_OFFSET_Z);
             } else {
                 st.i2c_err++; /* hal_i2c counted it in hal_i2c_error_count() as well */
                 err_streak++;
@@ -230,11 +241,19 @@ static void sampler_task(void *arg)
                     if (terr == ESP_OK) {
                         temp_centi = bmp280_calc_temp_centi(&s_cfg.calib, adc_t);
                         st.temp_reads++;
+                        analysis_feed_temp(&s_analysis, temp_centi);
                     } else {
                         st.temp_err++;
                     }
                 }
             }
+        }
+
+        /* T08: every 50 samples one window result goes to the control task (core 0). The post never
+         * waits; a full queue is counted as a drop there. ~70 bytes copied every 50 ms. */
+        app_evt_t evt = {.type = EVT_WINDOW};
+        if (analysis_window_ready(&s_analysis, &evt.window)) {
+            (void)control_post(&evt);
         }
 
         const int64_t now_us = hal_time_now_us();

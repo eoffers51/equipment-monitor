@@ -1,0 +1,629 @@
+<title>T08 Vibration RMS</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: one reading column, same look as T06/T07; sections follow the data from sampler to blue LED; traces drawn like analyzer lanes */
+:root {
+  --bg: #f3f5f8; --panel: #ffffff; --fg: #18202b; --muted: #5a6676; --line: #d5dbe4;
+  --accent: #1f4fa8; --accent-soft: #e3ebf8; --hot: #b45a00; --hot-soft: #fbeedd; --ok: #1d7a46; --ok-soft: #e1f2e8;
+  --bus: #6b3fa0; --bus-soft: #efe6f8; --bad: #b3261e; --bad-soft: #fbe4e2; --console: #101720; --console-fg: #cfe3d6;
+  --led: #1f6bff; --led-glow: rgba(31, 107, 255, .55); --led-off: #c7cfdb;
+  --display: "Space Grotesk", "Segoe UI", sans-serif; --body: "IBM Plex Sans", "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0f141b; --panel: #171e28; --fg: #e3e8ef; --muted: #96a2b3; --line: #2b3646;
+  --accent: #7ea6ef; --accent-soft: #1c2a43; --hot: #f0a04b; --hot-soft: #3a2a17; --ok: #5cc98a; --ok-soft: #173326;
+  --bus: #b892ec; --bus-soft: #2c2140; --bad: #ff8a80; --bad-soft: #3d1e1c; --console: #0a0e13; --console-fg: #cfe3d6;
+  --led: #5b8cff; --led-glow: rgba(91, 140, 255, .7); --led-off: #2b3646; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #0f141b; --panel: #171e28; --fg: #e3e8ef; --muted: #96a2b3; --line: #2b3646;
+  --accent: #7ea6ef; --accent-soft: #1c2a43; --hot: #f0a04b; --hot-soft: #3a2a17; --ok: #5cc98a; --ok-soft: #173326;
+  --bus: #b892ec; --bus-soft: #2c2140; --bad: #ff8a80; --bad-soft: #3d1e1c; --console: #0a0e13; --console-fg: #cfe3d6;
+  --led: #5b8cff; --led-glow: rgba(91, 140, 255, .7); --led-off: #2b3646; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font: 16px/1.55 var(--body); }
+.wrap { max-width: 900px; margin: 0 auto; padding-block: 32px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 28px; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; }
+h1 { font-size: 2rem; } h2 { font-size: 1.35rem; } h3 { font-size: 1.05rem; }
+p { margin: 0; max-width: 68ch; }
+ul, ol { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 6px; }
+.eyebrow { font: 600 .75rem var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 22px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+code, .mono { font-family: var(--mono); font-size: .92em; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; font-variant-numeric: tabular-nums; width: 100%; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: .8rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+td.num { font-family: var(--mono); text-align: right; white-space: nowrap; }
+.note { color: var(--muted); font-size: .9rem; }
+.tag { font: 600 .7rem var(--mono); letter-spacing: .04em; text-transform: uppercase; border-radius: 4px; padding: 1px 6px; white-space: nowrap; }
+.tag.meas { background: var(--ok-soft); color: var(--ok); }
+.tag.der { background: var(--accent-soft); color: var(--accent); }
+.tag.spec { background: var(--bus-soft); color: var(--bus); }
+.concepts { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.concept { border: 1px solid var(--line); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.concept b { font-family: var(--display); font-size: 1.02rem; }
+.done li { list-style: none; position: relative; }
+.done ul { padding-left: 1.6em; }
+.done li::before { content: ""; position: absolute; left: -1.5em; top: .3em; width: .9em; height: .9em; border: 2px solid var(--accent); border-radius: 3px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.btn { font: 500 .9rem var(--mono); border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 6px; padding: 7px 12px; cursor: pointer; }
+.btn[aria-pressed="true"] { background: var(--accent); color: var(--panel); border-color: var(--accent); }
+.btn.tilt { border-color: var(--hot); }
+.btn.tilt[aria-pressed="true"] { background: var(--hot); border-color: var(--hot); color: var(--panel); }
+.btn:disabled { opacity: .5; cursor: default; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--hot); outline-offset: 2px; }
+select, input[type="number"] { font: 500 .9rem var(--mono); border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 6px; padding: 6px 8px; }
+label { font-size: .92rem; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+figure { margin: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+figcaption { color: var(--muted); font-size: .9rem; max-width: 70ch; }
+/* block diagram */
+svg { display: block; }
+svg text { fill: var(--fg); font-family: var(--mono); }
+svg .mut { fill: var(--muted); }
+svg .sensor { fill: var(--panel); stroke: var(--fg); stroke-width: 1.5; }
+svg .taskbox { fill: var(--ok-soft); stroke: var(--ok); stroke-width: 1.5; }
+svg .anabox { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 7 4; }
+svg .step { fill: var(--panel); stroke: var(--accent); stroke-width: 1.3; }
+svg .tstep { fill: var(--panel); stroke: var(--hot); stroke-width: 1.3; }
+svg .result { fill: var(--panel); stroke: var(--fg); stroke-width: 1.5; }
+svg .queue { fill: var(--bus-soft); stroke: var(--bus); stroke-width: 1.5; }
+svg .ctrl { fill: var(--bg); stroke: var(--muted); stroke-width: 1.5; }
+svg .ledbox { fill: var(--panel); stroke: var(--led); stroke-width: 2; }
+svg .leddot { fill: var(--led); }
+svg .flow { stroke: var(--fg); stroke-width: 1.6; fill: none; }
+svg .tflow { stroke: var(--hot); stroke-width: 1.6; fill: none; }
+svg .qflow { stroke: var(--bus); stroke-width: 1.8; fill: none; }
+svg .ah { fill: var(--fg); } svg .aht { fill: var(--hot); } svg .ahq { fill: var(--bus); }
+svg .t-acc { fill: var(--accent); } svg .t-hot { fill: var(--hot); } svg .t-ok { fill: var(--ok); } svg .t-bus { fill: var(--bus); } svg .t-led { fill: var(--led); }
+svg .newtag { fill: var(--hot-soft); stroke: var(--hot); stroke-width: 1; }
+/* traces */
+.canvasbox { width: 100%; min-width: 0; }
+canvas { display: block; width: 100%; height: 320px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font: .82rem var(--mono); color: var(--muted); }
+.legend i { display: inline-block; width: 18px; height: 3px; vertical-align: middle; margin-right: 6px; border-radius: 2px; }
+.stepbox { font-family: var(--mono); font-size: .92rem; border-left: 3px solid var(--hot); padding: 6px 12px; min-height: 2.6em; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
+.tile { border: 1px solid var(--line); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.tile span { font: .72rem var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.tile b { font: 600 1.35rem var(--mono); font-variant-numeric: tabular-nums; }
+.tile i { font: normal .78rem var(--mono); color: var(--muted); }
+/* simulator */
+.simgrid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+.controls { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ledpanel { display: flex; flex-direction: column; align-items: center; gap: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 18px; background: var(--bg); min-width: 0; }
+.lens { width: 84px; height: 84px; border-radius: 50%; position: relative; background: var(--led-off); border: 2px solid var(--line); }
+.lens .glow { position: absolute; inset: -2px; border-radius: 50%; background: var(--led); box-shadow: 0 0 34px 12px var(--led-glow); opacity: 0; }
+.ledpanel .big { font: 600 2.4rem var(--mono); font-variant-numeric: tabular-nums; color: var(--fg); line-height: 1; }
+.ledpanel small { font: .75rem var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.chain { font: .9rem/1.7 var(--mono); font-variant-numeric: tabular-nums; border-left: 3px solid var(--accent); padding: 4px 0 4px 12px; overflow-x: auto; white-space: nowrap; }
+.chain b { color: var(--accent); }
+.scale { position: relative; height: 34px; margin: 6px 4px 0; }
+.scale .bar { position: absolute; left: 0; right: 0; top: 8px; height: 10px; border-radius: 5px; background: linear-gradient(90deg, var(--led-off), var(--led)); }
+.scale .mark { position: absolute; top: 2px; width: 3px; height: 22px; background: var(--fg); border-radius: 2px; transform: translateX(-1px); }
+.scale .ticks { position: absolute; left: 0; right: 0; top: 22px; display: flex; justify-content: space-between; font: .72rem var(--mono); color: var(--muted); }
+/* accumulator */
+.predict-box { border: 2px solid var(--accent); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.choice { display: flex; flex-wrap: wrap; gap: 8px; }
+.choice label { border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer; font-family: var(--mono); }
+.choice input { margin-right: 6px; accent-color: var(--accent); }
+.fit { font: 600 .72rem var(--mono); border-radius: 4px; padding: 1px 6px; white-space: nowrap; }
+.fit.yes { background: var(--ok-soft); color: var(--ok); }
+.fit.no { background: var(--bad-soft); color: var(--bad); }
+.cmp { display: flex; flex-direction: column; gap: 6px; font: .8rem var(--mono); }
+.cmp .lane { display: grid; grid-template-columns: 9em minmax(0, 1fr); gap: 8px; align-items: center; }
+.cmp .lane div { height: 14px; border-radius: 3px; min-width: 2px; }
+.cmp .i32 { background: var(--accent); }
+.cmp .sum { background: var(--bad); }
+.turn { background: var(--hot-soft); border-color: var(--hot); }
+.turn ol { gap: 10px; }
+.predict { border: 2px solid var(--accent); }
+@media (max-width: 680px) { .simgrid { grid-template-columns: 1fr; } h1 { font-size: 1.6rem; } section { padding: 16px; } canvas { height: 280px; } }
+@media (prefers-reduced-motion: no-preference) { .btn { transition: background .15s, border-color .15s; } .lens .glow { transition: opacity .05s linear; } }
+</style>
+
+<div class="wrap">
+  <header style="display:flex;flex-direction:column;gap:8px">
+    <span class="eyebrow">Equipment Monitor · T08 · §2 Analysis · §5 Indication</span>
+    <h1>From 50 samples to one vibration number</h1>
+    <p>Since T07 the sampler reads 1000 samples per second. Now every 50 ms the device turns the last 50 samples into one number: how strongly the board shakes. That number sets the brightness of the blue LED.</p>
+  </header>
+
+  <section>
+    <span class="eyebrow">Three new ideas</span>
+    <div class="concepts">
+      <div class="concept"><b>Dynamic acceleration</b><span>The moving part of the reading. It is the sample minus its slow part, and the slow part is mostly gravity.</span></div>
+      <div class="concept"><b>Exponential moving average (EMA)</b><span>A running estimate. Each new sample pulls it 1/256 of the way toward that sample: <code>est += (sample − est) / 256</code>. TASKS.md gives the time scale: about 256 samples, so 0.256 s at 1 kHz.</span></div>
+      <div class="concept"><b>RMS (root mean square)</b><span>Square each value, take the mean, take the square root. It is one number for "how big" a signal is that goes up and down.</span></div>
+    </div>
+  </section>
+
+  <section>
+    <span class="eyebrow">Steps 1, 3, 4 · the data path</span>
+    <h2>Where each number is made</h2>
+    <figure>
+      <div class="scroll">
+        <svg viewBox="0 0 900 430" width="900" height="430" role="img" aria-label="Block diagram: the sampler task feeds every accelerometer sample and every 6th temperature into the analysis component. Analysis removes gravity per axis with an EMA, squares and sums the three axes, averages 50 samples, takes the square root and converts to milli-g. Every 50 ms the result goes through a queue to the control task, which sets the blue LED duty on LEDC.">
+          <defs>
+            <marker id="a-fg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+            <marker id="a-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="aht"/></marker>
+            <marker id="a-q" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="ahq"/></marker>
+          </defs>
+          <!-- sensors -->
+          <rect x="16" y="46" width="160" height="80" rx="8" class="sensor"/>
+          <text x="28" y="70" font-size="13.5" font-weight="600">MPU-6050</text>
+          <text x="28" y="90" font-size="11">±2 g, 1 kHz</text>
+          <text x="28" y="108" font-size="11" class="mut">INT → GPIO10</text>
+          <rect x="16" y="160" width="160" height="66" rx="8" class="sensor"/>
+          <text x="28" y="184" font-size="13.5" font-weight="600">BMP280</text>
+          <text x="28" y="204" font-size="11" class="mut">every 6th sample</text>
+          <path d="M176 86 H196" class="flow" marker-end="url(#a-fg)"/>
+          <path d="M176 193 H196" class="tflow" marker-end="url(#a-hot)"/>
+
+          <!-- sampler task -->
+          <rect x="198" y="30" width="140" height="210" rx="8" class="taskbox"/>
+          <text x="208" y="50" font-size="12" font-weight="600" class="t-ok">sampler task</text>
+          <text x="208" y="66" font-size="10.5" class="mut">core 1 · T07</text>
+          <text x="208" y="90" font-size="11">read 6 B</text>
+          <text x="208" y="108" font-size="11">x − 603</text>
+          <text x="208" y="124" font-size="11">y + 80</text>
+          <text x="208" y="140" font-size="11">z − 2541</text>
+          <text x="208" y="156" font-size="10" class="mut">(T06 offsets)</text>
+          <text x="208" y="190" font-size="11">bmp280_calc</text>
+          <text x="208" y="206" font-size="10" class="mut">→ °C × 100</text>
+          <text x="208" y="228" font-size="10" class="mut">calls analysis_*</text>
+
+          <!-- analysis component -->
+          <rect x="362" y="14" width="522" height="296" rx="10" class="anabox"/>
+          <text x="376" y="34" font-size="12" font-weight="600" class="t-acc">analysis · hardware-free · host-tested</text>
+          <rect x="760" y="21" width="112" height="18" rx="4" class="newtag"/>
+          <text x="816" y="34" font-size="10" text-anchor="middle" class="t-hot">new in T08</text>
+
+          <!-- accel row -->
+          <path d="M338 86 H376" class="flow" marker-end="url(#a-fg)"/>
+          <text x="341" y="78" font-size="9.5" class="mut">1000/s</text>
+          <rect x="378" y="48" width="132" height="84" rx="6" class="step"/>
+          <text x="388" y="66" font-size="11.5" font-weight="600">EMA × 3 axes</text>
+          <text x="388" y="86" font-size="10.5">est += (s−est)/256</text>
+          <text x="388" y="104" font-size="10.5">d = s − est</text>
+          <text x="388" y="122" font-size="10" class="mut">feed_accel(x,y,z)</text>
+          <path d="M510 90 H530" class="flow" marker-end="url(#a-fg)"/>
+          <text x="512" y="82" font-size="9.5" class="mut">d</text>
+          <rect x="532" y="48" width="104" height="84" rx="6" class="step"/>
+          <text x="542" y="66" font-size="11.5" font-weight="600">square</text>
+          <text x="542" y="82" font-size="11.5" font-weight="600">and sum</text>
+          <text x="542" y="104" font-size="10.5">dx²+dy²+dz²</text>
+          <path d="M636 90 H656" class="flow" marker-end="url(#a-fg)"/>
+          <rect x="658" y="48" width="96" height="84" rx="6" class="step"/>
+          <text x="668" y="66" font-size="11.5" font-weight="600">window</text>
+          <text x="668" y="86" font-size="10.5">Σ of 50</text>
+          <text x="668" y="104" font-size="10.5">samples</text>
+          <text x="668" y="122" font-size="10" class="mut">= 50 ms</text>
+          <path d="M754 90 H774" class="flow" marker-end="url(#a-fg)"/>
+          <rect x="776" y="48" width="96" height="84" rx="6" class="step"/>
+          <text x="786" y="66" font-size="10.5">√(Σ / 50)</text>
+          <text x="786" y="84" font-size="10.5">= RMS, LSB</text>
+          <text x="786" y="104" font-size="10.5">× 1000</text>
+          <text x="786" y="120" font-size="10.5">÷ LSB/g → mg</text>
+
+          <!-- temp row -->
+          <path d="M338 193 H530" class="tflow" marker-end="url(#a-hot)"/>
+          <text x="378" y="185" font-size="10" class="t-hot">feed_temp(centi) · ≈167/s</text>
+          <rect x="532" y="160" width="222" height="66" rx="6" class="tstep"/>
+          <text x="542" y="180" font-size="11.5" font-weight="600">Σ temperature, n_temp</text>
+          <text x="542" y="200" font-size="10.5">same 50 ms window</text>
+          <text x="542" y="216" font-size="10" class="mut">50 / 6 → 8 or 9 values</text>
+          <path d="M754 193 H774" class="tflow" marker-end="url(#a-hot)"/>
+          <rect x="776" y="160" width="96" height="66" rx="6" class="tstep"/>
+          <text x="786" y="184" font-size="11.5" font-weight="600">mean</text>
+          <text x="786" y="204" font-size="10.5">Σ / n_temp</text>
+
+          <!-- window result -->
+          <path d="M872 100 H878 V270 H862" class="flow" marker-end="url(#a-fg)"/>
+          <path d="M824 226 V248" class="tflow" marker-end="url(#a-hot)"/>
+          <rect x="378" y="250" width="484" height="46" rx="6" class="result"/>
+          <text x="390" y="270" font-size="11.5" font-weight="600">analysis_window_ready()</text>
+          <text x="390" y="287" font-size="10.5">{ rms_mg, temp_mean_centi, n_accel, n_temp } every 50 samples</text>
+
+          <!-- out to control task -->
+          <path d="M470 296 V352" class="qflow" marker-end="url(#a-q)"/>
+          <text x="478" y="330" font-size="10" class="t-bus">20 per second</text>
+          <rect x="378" y="354" width="168" height="62" rx="6" class="queue"/>
+          <text x="390" y="376" font-size="11.5" font-weight="600" class="t-bus">queue</text>
+          <text x="390" y="394" font-size="10.5">EVT_WINDOW</text>
+          <text x="390" y="408" font-size="10" class="mut">core 1 → core 0</text>
+          <path d="M546 385 H576" class="qflow" marker-end="url(#a-q)"/>
+          <rect x="578" y="354" width="168" height="62" rx="6" class="ctrl"/>
+          <text x="590" y="376" font-size="11.5" font-weight="600">control task</text>
+          <text x="590" y="394" font-size="10">duty = min(255,</text>
+          <text x="590" y="408" font-size="10">  mg × 255 / 400)</text>
+          <path d="M746 385 H770" class="flow" marker-end="url(#a-fg)"/>
+          <rect x="772" y="354" width="112" height="62" rx="6" class="ledbox"/>
+          <circle cx="792" cy="385" r="8" class="leddot"/>
+          <text x="808" y="378" font-size="11" font-weight="600" class="t-led">LEDC</text>
+          <text x="808" y="396" font-size="10">GPIO14</text>
+          <text x="808" y="410" font-size="10" class="mut">blue LED</text>
+          <text x="16" y="372" font-size="10.5" class="mut">The control task also logs once per second:</text>
+          <text x="16" y="392" font-size="10.5">vib_rms_mg=&lt;n&gt; temp=&lt;x.xx&gt;</text>
+        </svg>
+      </div>
+      <figcaption>The <code>analysis</code> box has no ESP-IDF code inside, so the same C runs in the host tests. It runs inside the sampler task on core 1. Only one small result leaves it every 50 ms, through the queue, to the control task on core 0.</figcaption>
+    </figure>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>number</th><th>value</th><th>source</th></tr></thead>
+        <tbody>
+          <tr><td>accelerometer range, nominal scale</td><td class="num">±2 g · 16384 LSB/g</td><td><span class="tag spec">datasheet</span></td></tr>
+          <tr><td>this board's scale, x / y / z</td><td class="num">16353 / 16358 / 16659 LSB/g</td><td><span class="tag meas">measured</span> T06 six-position test</td></tr>
+          <tr><td>this board's offsets, x / y / z</td><td class="num">+603 / −80 / +2541 LSB</td><td><span class="tag meas">measured</span> T06, subtracted in <code>main/</code></td></tr>
+          <tr><td>samples per window</td><td class="num">1000 Hz × 50 ms = 50</td><td><span class="tag der">derived</span> <code>APP_SAMPLES_PER_WINDOW</code></td></tr>
+          <tr><td>temperature values per window</td><td class="num">50 / 6 = 8.33 → 8 or 9</td><td><span class="tag der">derived</span> <code>APP_SAMPLER_TEMP_EVERY</code> = 6</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <span class="eyebrow">Step 1 · gravity removal</span>
+    <h2>Watch the estimate find gravity</h2>
+    <p>The z axis of a flat board reads about 16659 LSB: that is 1 g on your chip. A small vibration sits on top of it. The EMA (orange) follows the slow level. The bottom lane shows what is left: the dynamic part. Tilt the board and watch both lanes.</p>
+    <div class="row" role="group" aria-label="Board position">
+      <button class="btn tilt" id="tilt-flat" type="button" aria-pressed="true">Flat · z = 16659</button>
+      <button class="btn tilt" id="tilt-30" type="button" aria-pressed="false">Tilt 30° · z = 14427</button>
+      <button class="btn tilt" id="tilt-edge" type="button" aria-pressed="false">On its edge · z = 0</button>
+    </div>
+    <div class="row">
+      <button class="btn" id="tr-play" type="button">Pause</button>
+      <button class="btn" id="tr-vib" type="button" aria-pressed="true">Vibration 50 Hz, 1000 LSB: on</button>
+      <button class="btn" id="tr-zoom" type="button" aria-pressed="false">Zoom: last 100 ms, 20× slower</button>
+      <button class="btn" id="tr-restart" type="button">Restart filter (est = 0)</button>
+    </div>
+    <figure>
+      <div class="canvasbox"><canvas id="trace" aria-label="Two lanes. Top: the z sample and the EMA estimate. Bottom: the dynamic part, sample minus estimate."></canvas></div>
+      <div class="legend"><span><i style="background:var(--accent)"></i>z sample (offset removed)</span><span><i style="background:var(--hot)"></i>EMA estimate</span><span><i style="background:var(--ok)"></i>dynamic d = z − est</span></div>
+      <div class="stepbox" id="tr-status" aria-live="polite"></div>
+    </figure>
+    <div class="tiles" id="tr-tiles"></div>
+    <p class="note">Model: 1000 samples per second, the z sample rounded to whole LSB, the estimate kept as a fraction. A tilt here is an instant jump; your hand is slower. 30° gives 16659 × cos 30° = 14427. The bottom lane is clipped at ±3000 LSB; a bigger value shows at the edge.</p>
+  </section>
+
+  <section>
+    <span class="eyebrow">Steps 1, 2, 4 · the window</span>
+    <h2>Vibration simulator</h2>
+    <p>A 50 Hz vibration on the z axis of a flat board, plus random noise on all three axes. Every 50 samples the model computes the RMS, the milli-g value and the LED duty, the same way your code will.</p>
+    <div class="simgrid">
+      <div class="controls">
+        <label for="amp">Vibration amplitude on z: <b class="mono" id="amp-v">1000 LSB</b></label>
+        <input type="range" id="amp" min="0" max="8000" step="50" value="1000">
+        <label for="noise">Noise per axis (standard deviation): <b class="mono" id="noise-v">0 LSB</b></label>
+        <input type="range" id="noise" min="0" max="400" step="5" value="0">
+        <div class="row">
+          <label for="sens">LSB per g</label>
+          <select id="sens"><option value="16384" selected>16384 · nominal</option><option value="16659">16659 · your z axis (T06)</option></select>
+        </div>
+        <div class="row">
+          <button class="btn" id="sim-play" type="button">Pause</button>
+          <button class="btn" id="sim-slow" type="button" aria-pressed="false">Slow ×1/10</button>
+        </div>
+        <figure>
+          <svg id="bars" viewBox="0 0 520 170" width="100%" role="img" aria-label="The 50 values of dx² + dy² + dz² in the last window, with their mean."></svg>
+          <figcaption>One bar per sample: dx² + dy² + dz² of the last window (50 bars = 50 ms). The dashed line is their mean. 50 ms holds exactly 2.5 cycles of 50 Hz, which is 5 full cycles of sin², so the mean of a clean sine is the same in every window.</figcaption>
+        </figure>
+      </div>
+      <div class="ledpanel">
+        <small>blue LED · GPIO14</small>
+        <div class="lens"><div class="glow" id="glow"></div></div>
+        <div style="text-align:center"><div class="big" id="mg-big">0</div><small>vib_rms_mg</small></div>
+        <div class="tiles" style="width:100%">
+          <div class="tile"><span>RMS</span><b id="rms-lsb">0</b><i>LSB</i></div>
+          <div class="tile"><span>duty</span><b id="duty">0</b><i>of 256</i></div>
+        </div>
+        <div style="width:100%">
+          <div class="scale"><div class="bar"></div><div class="mark" id="scale-mark"></div><div class="ticks"><span>0</span><span>100</span><span>200</span><span>300</span><span>400 mg</span></div></div>
+        </div>
+      </div>
+    </div>
+    <div class="chain" id="chain" aria-live="off"></div>
+    <p class="note">Model: gravity 16659 LSB on z, the estimate already settled, every sample rounded to whole LSB, <code>rms_mg</code> rounded to a whole number before the duty formula. LEDC runs at 8 bits: 256 means always on, so 255 is 255/256. Host-test target for the 1000 LSB sine: 707 LSB ± 1 %, so 700 to 714.</p>
+  </section>
+
+  <section>
+    <span class="eyebrow">Step 1 · accumulator size</span>
+    <h2>How big can the sum get?</h2>
+    <p>The window adds 50 values of dx² + dy² + dz². Each d can be as large as a 16-bit sample: −32768 to +32767. The biggest square comes from −32768.</p>
+    <div class="predict-box">
+      <b>Will the worst-case window sum fit in an <code>int32_t</code> (largest value 2 147 483 647)? Predict first.</b>
+      <div class="choice" role="radiogroup" aria-label="Your prediction">
+        <label><input type="radio" name="fitpred" id="pred-yes" value="yes">it fits</label>
+        <label><input type="radio" name="fitpred" id="pred-no" value="no">it does not fit</label>
+        <label><input type="radio" name="fitpred" id="pred-unsure" value="unsure">not sure</label>
+      </div>
+      <div class="row">
+        <label for="calc-d">biggest |d| per axis</label><input type="number" id="calc-d" min="0" max="65536" step="1" value="32768" style="width:8em">
+        <label for="calc-n">samples</label><input type="number" id="calc-n" min="1" max="100000" step="1" value="50" style="width:6em">
+        <button class="btn" id="calc-reveal" type="button" disabled>Reveal</button>
+      </div>
+      <span class="note" id="calc-hint">Pick a prediction to unlock the result.</span>
+      <div id="calc-out" hidden>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>step</th><th>formula</th><th style="text-align:right">value</th><th>int32_t</th><th>int64_t</th></tr></thead>
+            <tbody id="calc-rows"></tbody>
+          </table>
+        </div>
+        <div class="cmp" id="calc-cmp" style="margin-top:12px"></div>
+        <p class="note" id="calc-said" style="margin-top:8px"></p>
+      </div>
+    </div>
+    <p class="note">You can change both inputs after the reveal. INT32_MAX = 2<sup>31</sup> − 1 = 2 147 483 647. INT64_MAX = 2<sup>63</sup> − 1 ≈ 9.22 × 10<sup>18</sup>.</p>
+  </section>
+
+  <section class="done">
+    <span class="eyebrow">Done when (Verified result)</span>
+    <ul>
+      <li>Host tests: at least 6 pass, including the two sine cases (with and without 16384 LSB DC) within 1 % of 707 LSB.</li>
+      <li>At rest on the bench: <code>vib_rms_mg</code> stays under the at-rest limit in TASKS.md for 10 s in a row. Predict your number in chat first.</li>
+      <li>Shaking the breadboard: <code>vib_rms_mg</code> ≥ 200. Temperature mean stable within ±0.1 °C at rest.</li>
+      <li>Camera: blue LED dark at rest, clearly brighter while shaking. The logged duty matches <code>min(255, rms_mg × 255 / 400)</code> for 3 spot-checked values.</li>
+      <li>Free heap logged at 60 s and at 120 s is identical.</li>
+    </ul>
+  </section>
+
+  <section class="turn">
+    <span class="eyebrow">Your turn</span>
+    <h2>Guiding prompts for the control questions</h2>
+    <ol>
+      <li>Write the magnitude formula for gravity plus a small vibration, using your T06 numbers for gravity. Does the result depend on the direction of the vibration? Try one direction by hand with a calculator before you decide.</li>
+      <li>In the gravity trace, press "On its edge". How long until the estimate is close to the new level? Now picture a hand that moves the board back and forth twice per second. How much time does the estimate get for each swing? Do the same for 100 swings per second.</li>
+      <li>List every variable in your RMS code that holds a square or a sum, with its C type. Put the biggest value each one can hold into the calculator. Then look at the numbers your host tests feed in: how big does the sum get for them?</li>
+    </ol>
+  </section>
+
+  <section class="predict">
+    <span class="eyebrow">Predict before the bench run</span>
+    <h2>One tap on the breadboard</h2>
+    <p>In T06 a tap gave a peak of 1.474 g in a single sample. Picture one 50 ms window that holds such a tap and nothing else. What <code>vib_rms_mg</code> does that window report, and will the camera see the blue LED flash? Write a number and one sentence, then tap and read the log.</p>
+  </section>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const NS = "http://www.w3.org/2000/svg";
+function el(tag, attrs, text) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+const ALPHA = 1 / 256, FS = 1000, F_VIB = 50, G_Z = 16659;
+
+/* ---------- gravity trace: one axis (z) through the EMA ---------- */
+const TR = { len: 2000, raw: new Float64Array(2000), est: new Float64Array(2000), dyn: new Float64Array(2000),
+  n: 0, e: G_Z, dc: G_Z, vib: true, zoom: false, playing: !reduceMotion, carry: 0, last: 0,
+  stepAt: -1, stepSize: 0, restarted: false };
+function trSample() {
+  const t = TR.n / FS;
+  const s = Math.round(TR.dc + (TR.vib ? 1000 * Math.sin(2 * Math.PI * F_VIB * t) : 0));
+  TR.e += (s - TR.e) * ALPHA;
+  const i = TR.n % TR.len;
+  TR.raw[i] = s; TR.est[i] = TR.e; TR.dyn[i] = s - TR.e;
+  TR.n++;
+}
+function setTilt(dc, id) {
+  if (dc === TR.dc) return;
+  TR.stepSize = dc - TR.dc; TR.stepFrom = TR.e; TR.dc = dc; TR.stepAt = TR.n; TR.restarted = false;
+  ["tilt-flat", "tilt-30", "tilt-edge"].forEach(b => $(b).setAttribute("aria-pressed", String(b === id)));
+  if (!TR.playing) { for (let k = 0; k < 40; k++) trSample(); trDraw(); }
+}
+function trDraw() {
+  const cv = $("trace"), dpr = window.devicePixelRatio || 1;
+  const W = cv.clientWidth || 860, H = cv.clientHeight || 320;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const g = cv.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  const fg = css("--fg"), mut = css("--muted"), line = css("--line"), acc = css("--accent"), hot = css("--hot"), ok = css("--ok"), mono = css("--mono");
+  const L = TR.zoom ? 100 : 2000, x0 = 64, x1 = W - 12;
+  const top = { y0: 14, y1: H * 0.56, lo: -1500, hi: 18500 };
+  const bot = { y0: H * 0.64, y1: H - 26, lo: -3000, hi: 3000 };
+  const Y = (ln, v) => ln.y1 - (v - ln.lo) / (ln.hi - ln.lo) * (ln.y1 - ln.y0);
+  const X = k => x0 + k / (L - 1) * (x1 - x0);
+  g.font = "11px " + mono; g.textAlign = "right"; g.textBaseline = "middle";
+  /* grid */
+  g.lineWidth = 1;
+  [[top, [0, 8000, 16000]], [bot, [-2000, 0, 2000]]].forEach(([ln, ticks]) => {
+    ticks.forEach(v => {
+      g.strokeStyle = line; g.beginPath(); g.moveTo(x0, Y(ln, v)); g.lineTo(x1, Y(ln, v)); g.stroke();
+      g.fillStyle = mut; g.fillText(String(v), x0 - 6, Y(ln, v));
+    });
+  });
+  g.textAlign = "left"; g.fillStyle = mut;
+  g.fillText("z, LSB", x0 + 4, top.y0 + 4);
+  g.fillText("dynamic d, LSB", x0 + 4, bot.y0 + 2);
+  /* time axis */
+  g.textAlign = "center"; g.textBaseline = "top";
+  const tStep = TR.zoom ? 20 : 500;
+  for (let ms = 0; ms <= L; ms += tStep) {
+    const x = X(L - 1 - ms);
+    if (x < x0 - 1) break;
+    g.fillStyle = mut; g.fillText(ms === 0 ? "now" : "−" + (TR.zoom ? ms + " ms" : (ms / 1000).toFixed(1) + " s"), x, H - 20);
+  }
+  const avail = Math.min(TR.n, L), start = TR.n - avail;
+  const path = (arr, ln, color, width) => {
+    g.save(); g.beginPath(); g.rect(x0, ln.y0 - 2, x1 - x0, ln.y1 - ln.y0 + 4); g.clip();
+    g.strokeStyle = color; g.lineWidth = width; g.beginPath();
+    for (let k = 0; k < avail; k++) {
+      const v = Math.max(ln.lo, Math.min(ln.hi, arr[(start + k) % TR.len]));
+      const x = X(L - avail + k), y = Y(ln, v);
+      if (k === 0) g.moveTo(x, y); else g.lineTo(x, y);
+    }
+    g.stroke(); g.restore();
+  };
+  path(TR.raw, top, acc, TR.zoom ? 1.8 : 1);
+  path(TR.est, top, hot, 2.6);
+  path(TR.dyn, bot, ok, TR.zoom ? 1.8 : 1);
+  if (TR.zoom) {
+    g.fillStyle = acc;
+    for (let k = 0; k < avail; k++) { const x = X(L - avail + k), v = TR.raw[(start + k) % TR.len]; g.fillRect(x - 1.5, Y(top, v) - 1.5, 3, 3); }
+  }
+  /* readouts */
+  const err = TR.dc - TR.e;
+  const since = TR.stepAt >= 0 ? (TR.n - TR.stepAt) / FS : null;
+  const tiles = [
+    ["gravity level", TR.dc, "LSB on z"],
+    ["estimate", Math.round(TR.e), "LSB"],
+    ["level − estimate", Math.round(err), "LSB"],
+    ["since last change", since === null ? "–" : since.toFixed(2), "s"]
+  ];
+  $("tr-tiles").innerHTML = tiles.map(([n, v, u]) => `<div class="tile"><span>${n}</span><b>${v}</b><i>${u}</i></div>`).join("");
+  let msg;
+  if (TR.stepAt < 0) msg = "Settled. The estimate sits on the gravity level, so the dynamic lane shows only the vibration.";
+  else {
+    const left = TR.stepSize !== 0 ? Math.abs(err / TR.stepSize) * 100 : 0;
+    if (left > 2) msg = `The estimate is catching up: ${left.toFixed(0)} % of the change is still left. Look at the dynamic lane: it is not only the vibration now.`;
+    else msg = `Within 2 % of the new level after ${since.toFixed(2)} s. Keep watching: how long until the gap is under 1 LSB?`;
+  }
+  $("tr-status").textContent = msg;
+}
+function trFrame(ts) {
+  if (TR.playing) {
+    const dt = Math.min(100, ts - (TR.last || ts));
+    TR.carry += dt * (TR.zoom ? 1 / 20 : 1);
+    const k = Math.floor(TR.carry); TR.carry -= k;
+    for (let i = 0; i < k; i++) trSample();
+    trDraw();
+  }
+  TR.last = ts;
+  requestAnimationFrame(trFrame);
+}
+for (let i = 0; i < 2000; i++) trSample();
+$("tilt-flat").onclick = () => setTilt(G_Z, "tilt-flat");
+$("tilt-30").onclick = () => setTilt(14427, "tilt-30");
+$("tilt-edge").onclick = () => setTilt(0, "tilt-edge");
+$("tr-play").textContent = TR.playing ? "Pause" : "Play";
+$("tr-play").onclick = () => { TR.playing = !TR.playing; $("tr-play").textContent = TR.playing ? "Pause" : "Play"; };
+$("tr-vib").onclick = () => { TR.vib = !TR.vib; $("tr-vib").setAttribute("aria-pressed", String(TR.vib)); $("tr-vib").textContent = "Vibration 50 Hz, 1000 LSB: " + (TR.vib ? "on" : "off"); };
+$("tr-zoom").onclick = () => { TR.zoom = !TR.zoom; $("tr-zoom").setAttribute("aria-pressed", String(TR.zoom)); trDraw(); };
+$("tr-restart").onclick = () => { TR.stepSize = TR.dc; TR.e = 0; TR.stepAt = TR.n; trDraw(); };
+window.addEventListener("resize", trDraw);
+trDraw();
+requestAnimationFrame(trFrame);
+
+/* ---------- vibration simulator: three axes, EMA, 50-sample window ---------- */
+const SIMV = { G: [0, 0, G_Z], est: [0, 0, G_Z], n: 0, k: 0, acc: 0, bars: new Float64Array(50), last: null,
+  playing: !reduceMotion, slow: false, carry: 0, t0: 0, spare: null };
+function gauss() {
+  if (SIMV.spare !== null) { const s = SIMV.spare; SIMV.spare = null; return s; }
+  let u = 0, v = 0; while (u === 0) u = Math.random(); v = Math.random();
+  const r = Math.sqrt(-2 * Math.log(u)); SIMV.spare = r * Math.sin(2 * Math.PI * v); return r * Math.cos(2 * Math.PI * v);
+}
+function simSample() {
+  const A = +$("amp").value, sd = +$("noise").value;
+  const vib = A * Math.sin(2 * Math.PI * F_VIB * SIMV.n / FS);
+  let sq = 0;
+  for (let a = 0; a < 3; a++) {
+    const s = Math.round(SIMV.G[a] + (a === 2 ? vib : 0) + (sd > 0 ? sd * gauss() : 0));
+    SIMV.est[a] += (s - SIMV.est[a]) * ALPHA;
+    const d = s - SIMV.est[a];
+    sq += d * d;
+  }
+  SIMV.bars[SIMV.k] = sq; SIMV.acc += sq; SIMV.k++; SIMV.n++;
+  if (SIMV.k === 50) {
+    const mean = SIMV.acc / 50, rms = Math.sqrt(mean), sens = +$("sens").value;
+    const mg = Math.round(rms * 1000 / sens);
+    const duty = Math.min(255, Math.floor(mg * 255 / 400));
+    SIMV.last = { mean, rms, sens, mg, duty, bars: Array.from(SIMV.bars) };
+    SIMV.k = 0; SIMV.acc = 0;
+    return true;
+  }
+  return false;
+}
+const fmtInt = v => String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+function simRender() {
+  const r = SIMV.last; if (!r) return;
+  $("mg-big").textContent = r.mg;
+  $("rms-lsb").textContent = r.rms.toFixed(0);
+  $("duty").textContent = r.duty;
+  $("glow").style.opacity = (r.duty / 256).toFixed(3);
+  $("scale-mark").style.left = Math.min(100, r.mg / 400 * 100) + "%";
+  $("chain").innerHTML =
+    `mean of 50 values = ${fmtInt(r.mean)} LSB²<br>` +
+    `√ ${fmtInt(r.mean)} = <b>${r.rms.toFixed(1)} LSB</b><br>` +
+    `${r.rms.toFixed(1)} × 1000 / ${r.sens} = <b>${r.mg} mg</b> (rounded)<br>` +
+    `duty = min(255, ${r.mg} × 255 / 400) = min(255, ${Math.floor(r.mg * 255 / 400)}) = <b>${r.duty}</b>`;
+  /* bars */
+  const svg = $("bars"); svg.innerHTML = "";
+  const x0 = 44, x1 = 512, y0 = 12, y1 = 140;
+  const mx = Math.max(1, ...r.bars) * 1.08;
+  const Y = v => y1 - v / mx * (y1 - y0);
+  const bw = (x1 - x0) / 50;
+  svg.appendChild(el("line", { x1: x0, x2: x1, y1: y1, y2: y1, stroke: css("--line"), "stroke-width": 1 }));
+  r.bars.forEach((v, i) => svg.appendChild(el("rect", { x: x0 + i * bw + 1, y: Y(v), width: Math.max(1, bw - 2), height: y1 - Y(v), fill: css("--accent"), opacity: ".75" })));
+  svg.appendChild(el("line", { x1: x0, x2: x1, y1: Y(r.mean), y2: Y(r.mean), stroke: css("--hot"), "stroke-width": 2, "stroke-dasharray": "6 4" }));
+  const short = v => v >= 1e6 ? (v / 1e6).toFixed(2) + " M" : v >= 1e3 ? (v / 1e3).toFixed(0) + " k" : v.toFixed(0);
+  svg.appendChild(el("text", { x: x0 - 6, y: Y(mx / 1.08) + 4, "font-size": 10, "text-anchor": "end", fill: css("--muted") }, short(mx / 1.08)));
+  svg.appendChild(el("text", { x: x0 - 6, y: y1 + 4, "font-size": 10, "text-anchor": "end", fill: css("--muted") }, "0"));
+  svg.appendChild(el("text", { x: x1, y: Math.max(y0 + 10, Y(r.mean) - 6), "font-size": 10.5, "text-anchor": "end", fill: css("--hot") }, "mean"));
+  svg.appendChild(el("text", { x: x0, y: 160, "font-size": 10, fill: css("--muted") }, "sample 1"));
+  svg.appendChild(el("text", { x: x1, y: 160, "font-size": 10, "text-anchor": "end", fill: css("--muted") }, "sample 50 · LSB²"));
+}
+function simFrame(ts) {
+  if (SIMV.playing) {
+    const dt = Math.min(100, ts - (SIMV.t0 || ts));
+    SIMV.carry += dt * (SIMV.slow ? 0.1 : 1);
+    const k = Math.floor(SIMV.carry); SIMV.carry -= k;
+    let any = false;
+    for (let i = 0; i < k; i++) any = simSample() || any;
+    if (any) simRender();
+  }
+  SIMV.t0 = ts;
+  requestAnimationFrame(simFrame);
+}
+function simLabels() { $("amp-v").textContent = $("amp").value + " LSB"; $("noise-v").textContent = $("noise").value + " LSB"; }
+function simKick() { simLabels(); if (!SIMV.playing) { for (let i = 0; i < 50; i++) simSample(); simRender(); } }
+$("amp").oninput = simKick; $("noise").oninput = simKick; $("sens").onchange = simKick;
+$("sim-play").textContent = SIMV.playing ? "Pause" : "Play";
+$("sim-play").onclick = () => { SIMV.playing = !SIMV.playing; $("sim-play").textContent = SIMV.playing ? "Pause" : "Play"; };
+$("sim-slow").onclick = () => { SIMV.slow = !SIMV.slow; $("sim-slow").setAttribute("aria-pressed", String(SIMV.slow)); };
+for (let i = 0; i < 3000; i++) simSample();
+simLabels(); simRender();
+requestAnimationFrame(simFrame);
+
+/* ---------- accumulator size: exact integers with BigInt ---------- */
+const I32 = 2147483647n, I64 = 9223372036854775807n;
+const big = v => v.toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+let revealed = false;
+function predChosen() { const c = document.querySelector('input[name="fitpred"]:checked'); return c ? c.value : null; }
+function calcRender() {
+  let d = parseInt($("calc-d").value, 10), n = parseInt($("calc-n").value, 10);
+  if (!isFinite(d) || d < 0) d = 0; if (!isFinite(n) || n < 1) n = 1;
+  const D = BigInt(d), N = BigInt(n);
+  const sq = D * D, one = 3n * sq, win = N * one;
+  const fit = (v, max) => v <= max ? `<span class="fit yes">fits</span>` : `<span class="fit no">× ${(Number(v) / Number(max)).toFixed(1)} too big</span>`;
+  const rows = [
+    ["one square", `${d}²`, sq],
+    ["one sample, 3 axes", `3 × ${d}²`, one],
+    ["whole window", `${n} × 3 × ${d}²`, win]
+  ];
+  $("calc-rows").innerHTML = rows.map(([s, f, v]) => `<tr><td>${s}</td><td class="mono">${f}</td><td class="num">${big(v)}</td><td>${fit(v, I32)}</td><td>${fit(v, I64)}</td></tr>`).join("");
+  const top = Number(win > I32 ? win : I32);
+  $("calc-cmp").innerHTML =
+    `<div class="lane"><span>INT32_MAX</span><div class="i32" style="width:${(Number(I32) / top * 100).toFixed(2)}%"></div></div>` +
+    `<div class="lane"><span>window sum</span><div class="sum" style="width:${(Number(win) / top * 100).toFixed(2)}%"></div></div>`;
+  const p = predChosen();
+  const said = { yes: "it fits", no: "it does not fit", unsure: "not sure" }[p] || "–";
+  $("calc-said").textContent = `Your prediction: ${said}. Result for these inputs: the window sum ${win <= I32 ? "fits" : "does not fit"} in int32_t.`;
+}
+document.querySelectorAll('input[name="fitpred"]').forEach(r => r.onchange = () => {
+  $("calc-reveal").disabled = false; $("calc-hint").textContent = revealed ? "" : "Now press Reveal.";
+  if (revealed) calcRender();
+});
+$("calc-reveal").onclick = () => { revealed = true; $("calc-out").hidden = false; $("calc-hint").textContent = ""; $("calc-reveal").disabled = true; calcRender(); };
+$("calc-d").oninput = () => { if (revealed) calcRender(); };
+$("calc-n").oninput = () => { if (revealed) calcRender(); };
+</script>

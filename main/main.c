@@ -26,6 +26,11 @@
  *      (main/sampler_task.c, core 1) is woken by that edge, reads every sample, reads the BMP280 every
  *      6th sample and logs loss and timing counters once a second. It replaced temp_rate_task and
  *      the 10 Hz poll, and is the only user of the I2C bus after boot.
+ * T08: the sampler feeds every sample (offset-corrected) and every temperature into `analysis`
+ *      (gravity removal, 50 ms window RMS, temperature mean) and sends each window result as
+ *      EVT_WINDOW to the control task (main/control_task.c, core 0), which logs one summary per second
+ *      and sets the blue LED's duty from every window: max(0, rms_mg - 10) × 255 / 390, at most 255
+ *      (10 mg noise floor, user's decision: duty 3 from the sensor noise was faintly visible at rest).
  */
 
 #include <inttypes.h>
@@ -40,6 +45,7 @@
 #include "app_config.h"
 #include "board_pins.h"
 #include "bmp280.h"
+#include "control_task.h"
 #include "mpu6050.h"
 #include "sampler_task.h"
 #include "hal_gpio.h"
@@ -296,6 +302,11 @@ void app_main(void)
      * ledc_channel_config() warns when it finds that reservation (ledc.c:826-828), then takes the
      * pin's output signal anyway. */
     ESP_ERROR_CHECK(hal_ledc_init(PIN_LED_BLUE, APP_LEDC_FREQ_HZ, (uint8_t)APP_LEDC_RES_BITS));
+
+    /* Before the sampler: its first window goes into the control task's queue. */
+    if (!control_task_start()) {
+        ESP_LOGE(TAG_BOOT, "control task not created");
+    }
 
     /* The I2C bus and both sensors are brought up by sensors_boot(), which the sampler task runs
      * on core 1 before its loop: see there. */

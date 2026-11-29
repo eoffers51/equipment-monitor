@@ -73,6 +73,26 @@ _Static_assert(APP_I2C_SCAN_FIRST_ADDR <= APP_I2C_SCAN_LAST_ADDR && APP_I2C_SCAN
 /* MPU read failures in a row before hal_i2c_bus_reset() (T07 step 3). */
 #define APP_SAMPLER_ERR_STREAK_RESET 10U
 
+/* Control task (T08; T12 makes it the real one). Core 0 with logging and app_main, away from the
+ * sampler. Priority 5: above app_main (1), below the sampler (10, other core anyway).
+ * Queue: 8 events = 400 ms of windows if the control task stalls, before any is dropped (counted).
+ * Loop timeout 10 ms (T12: LED patterns, §9 20 ms budget). Log once per 20 windows = 1 s. */
+#define APP_CONTROL_CORE 0
+#define APP_CONTROL_PRIO 5U
+#define APP_CONTROL_STACK_BYTES 3072U /* checked via stack_free in the log line */
+#define APP_CONTROL_QUEUE_LEN 8U
+#define APP_CONTROL_LOOP_MS 10U
+#define APP_CONTROL_LOG_EVERY_WINDOWS 20U
+
+/* §5 blue "load" LED (T08 step 4, noise floor: user's decision 2026-11-29):
+ * duty = max(0, rms_mg - 10) × 255 / (400 - 10), at most 255. 400 mg is full brightness;
+ * 255 (not 256) is the top, so the LED still runs PWM at full scale (256 would be "always on").
+ * Noise floor 10 mg: the sensor's own noise at rest is 4-7 mg (T08 bench), and duty 3 from that
+ * noise was faintly visible through the 100 ohm resistor. Below the floor the LED is dark. */
+#define APP_BLUE_NOISE_FLOOR_MG 10U
+#define APP_BLUE_FULL_SCALE_MG 400U
+#define APP_BLUE_DUTY_MAX 255U
+
 /* Period of the app_main loop. Timing inside the loop comes from the µs clock, not from
  * counting loops, so this only sets how quickly a change is noticed (at most this late). */
 #define APP_MAIN_LOOP_MS 10U

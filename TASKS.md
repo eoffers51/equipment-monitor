@@ -34,7 +34,7 @@ Companion to `TASK.md` (the spec). Section numbers like **§2** refer to that fi
 | T05 | BMP280: ID, calibration, max-rate temperature | Sensors | §1 | `bmp280_calc` (creates `host_test/`) | ☑ 2026-11-10 |
 | T06 | MPU-6050: wake, 1 kHz config, gravity check | Sensors | §1 | | ☑ 2026-11-28 |
 | T07 | Data-ready interrupt → sampler task, jitter, lost samples | Timing | §1, §9 | | ☑ 2026-11-28 (CQs skipped, owed) |
-| T08 | Analysis: dynamic RMS, temperature mean, blue load LED | Analysis | §2, §5 | `analysis` | ☐ |
+| T08 | Analysis: dynamic RMS, temperature mean, blue load LED | Analysis | §2, §5 | `analysis` | ☑ 2026-11-29 (CQs deferred to project end) |
 | T09 | Thresholds: hysteresis + 200 ms qualification | Analysis | §2 | `analysis` (threshold) | ☐ |
 | T10 | Tick ISR + button decoder + latency instrumentation | Buttons | §4, §9 | `button_decoder` | ☐ |
 | T11 | Device FSM and LED patterns on paper | FSM | §3, §4, §5 | | ☐ |
@@ -240,6 +240,8 @@ Steps:
 - Target at rest on the bench: `vib_rms_mg` ≤ 10 for 10 consecutive seconds; shaking: ≥ 200; temperature mean stable within ±0.1 °C at rest.
 - Camera: blue LED dark at rest and clearly brighter while shaking; the logged duty value tracks `vib_rms_mg` with the formula above (spot-check 3 values).
 - Heap logged at 60 s and 120 s identical.
+
+**Amended 2026-11-29 (T08 bench, user's decision).** At rest the sensor noise gives 4–7 mg, so the step 4 formula gave duty 2–3, which was faintly visible through the 100 Ω resistor. Step 4 now subtracts a 10 mg noise floor: `duty = max(0, rms_mg − 10) × 255 / 390`, at most 255 (`APP_BLUE_NOISE_FLOOR_MG`). The duty spot-check uses this formula.
 
 **Control questions**
 1. Why remove gravity per axis before taking the magnitude, rather than subtracting 1 g from the magnitude?
