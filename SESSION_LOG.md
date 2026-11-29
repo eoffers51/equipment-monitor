@@ -29,7 +29,7 @@ Keep **Current state** short and up to date. Add new entries at the top of **His
 ## History
 
 ### 2026-11-29 — T08 (closed)
-- Cp3-5 written by Claude on request; bench passed (see docs/log.md T08). User decisions: 10 mg LED noise floor (TASKS.md amended), all CQs deferred to project end. Log entry approved; committed + pushed.
+- Cp3-5 written by Claude on request; bench passed (see docs/log.md T08). User decisions: 10 mg LED noise floor (TASKS.md amended), all CQs deferred to project end. Log entry approved; committed + pushed 1ac96ef.
 - T07 CQs skipped again at the user's request. Prediction at-rest RMS: (c) ~10 mg ("sensor noise is never zero").
 - Linux host-test runner `host_test/run_tests.sh` added (7/7 pass); CLAUDE.md updated.
 - Checkpoint 2 tests written by Claude on request; open question to the learner: what breaks if the window also resets est[] (mutation 4 shows it).
