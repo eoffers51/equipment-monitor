@@ -109,6 +109,15 @@ _Static_assert(APP_I2C_SCAN_FIRST_ADDR <= APP_I2C_SCAN_LAST_ADDR && APP_I2C_SCAN
 #define APP_TEMP_ALARM_ON_CENTI (APP_TEMP_AMBIENT_CENTI + 600)
 #define APP_TEMP_ALARM_OFF_CENTI (APP_TEMP_AMBIENT_CENTI + 500)
 
+/* Buttons (T10, ADR-005 + amendment): 1 kHz tick, 8 identical samples to debounce, double-press
+ * window, long press, chord hang / crash. */
+#define APP_TICK_PERIOD_US 1000U
+#define APP_BTN_DEBOUNCE_SAMPLES 8U
+#define APP_BTN_DOUBLE_MS 300U
+#define APP_BTN_LONG_MS 2000U
+#define APP_BTN_HANG_MS 3000U
+#define APP_BTN_CRASH_MS 6000U
+
 /* Period of the app_main loop. Timing inside the loop comes from the µs clock, not from
  * counting loops, so this only sets how quickly a change is noticed (at most this late). */
 #define APP_MAIN_LOOP_MS 10U

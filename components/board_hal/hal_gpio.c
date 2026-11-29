@@ -39,6 +39,28 @@ esp_err_t hal_gpio_led_set(int gpio, bool on)
     return gpio_set_level((gpio_num_t)gpio, on ? 1U : 0U);
 }
 
+esp_err_t hal_gpio_button_init(int gpio)
+{
+    /* Internal pull-up (~45 kOhm, docs/pins.md): the pin idles HIGH, a press pulls it to GND. */
+    const gpio_config_t cfg = {
+        .pin_bit_mask = (uint64_t)1U << (unsigned)gpio,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    return gpio_config(&cfg);
+}
+
+/* IRAM: called from the 1 kHz tick ISR. gpio_get_level() is in IRAM only with
+ * CONFIG_GPIO_CTRL_FUNC_IN_IRAM=y (sdkconfig.defaults, T10). */
+IRAM_ATTR void hal_gpio_button_read_both(int gpio_a, int gpio_b, bool *a_high, bool *b_high)
+{
+    /* gpio_get_level() only reads the input register: no lock, no blocking, fine in an ISR. */
+    *a_high = gpio_get_level((gpio_num_t)gpio_a) != 0;
+    *b_high = gpio_get_level((gpio_num_t)gpio_b) != 0;
+}
+
 /* ---- Data-ready edge (T07) ---------------------------------------------------------------------
  * Shared between the ISR and the task. A spinlock, not just `volatile`: t_us is 64 bits and the
  * S3 writes it as two 32-bit stores, so without the lock the task could read the new low half with

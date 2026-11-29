@@ -384,3 +384,32 @@ Open: sampler read_max 512 µs once (median 437) — over T07's 500 µs limit.
 ### Control questions
 
 Deferred to the end of the project (learner's decision, 2026-11-29).
+
+## T10 Tick ISR + button decoder + latency instrumentation (2026-11-29)
+
+### Results
+
+Design (ADR-005 amendment): 4-slot pending FIFO, quiet-rule edge stamp, chord marks the
+MODE press used. Host tests: 20 decoder tests (56 total) pass; 4 mutations each caught.
+Prediction for a double press: MODE_PRESS, MODE_PRESS, MODE_DOUBLE → matches.
+
+| Item | Target | Measured | |
+|---|---|---|---|
+| 20 ACK | 20 ACK_PRESS | 20 | ✅ |
+| 20 MODE singles | 20 PRESS + 20 SHORT | 20 + 20 (PRESS→SHORT 396–454 ms) | ✅ |
+| 10 doubles | 10 DOUBLE, 0 SHORT | 10 DOUBLE, 20 PRESS, 0 SHORT | ✅ |
+| MODE 2.5 s | 1 LONG | 1 LONG, 2000 ms after the press | ✅ |
+| chords | 2 s nothing / 4 s HANG / 7 s CRASH | ~1 s nothing; 3.8 s and 6.0 s HANG; 6.7 s CRASH | ✅ |
+| lat_led_us | ≤ 12 000 | 7019–7032 (lat_us 7000) | ✅ |
+| drops | 0 | isr_drops 0, fifo_ovf 0 | ✅ |
+| green LED | every press | 20 of 20 (watched) | ✅ |
+| ISR | < 5 µs idle, < 20 µs with a send (amended) | 3.2–3.4 / 8.4–9.4 (once 17.3) | ✅ amended |
+
+ISR from flash: 27–65 µs → whole tick path to IRAM (linker fragments,
+CONFIG_GPIO_CTRL_FUNC_IN_IRAM) → 3.2 µs.
+The first 4-minute run was unclear (chords pressed with ACK late); retested group by group.
+Open: sampler read_max up to 552 µs.
+
+### Control questions
+
+Deferred to the end of the project (learner's decision, 2026-11-29).

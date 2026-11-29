@@ -1,8 +1,8 @@
 #pragma once
 
 /*
- * hal_gpio: plain GPIO pins. LED outputs (T03) and the MPU-6050 data-ready edge (T07);
- * button inputs follow in a later task.
+ * hal_gpio: plain GPIO pins. LED outputs (T03), the MPU-6050 data-ready edge (T07) and the two
+ * button inputs (T10).
  * Pins arrive as plain int from main/board_pins.h, so no pin number lives in board_hal.
  */
 
@@ -18,6 +18,17 @@ esp_err_t hal_gpio_led_init(int gpio);
 /** Switch the LED on `gpio` on (HIGH) or off (LOW). Call hal_gpio_led_init() first.
  *  Returns the driver's error; the caller counts it (ADR-006), the HAL never aborts or logs. */
 esp_err_t hal_gpio_led_set(int gpio, bool on);
+
+/* ---- Buttons (T10, ADR-005) -------------------------------------------------------------------
+ * Wired GPIO -> button -> GND with the internal pull-up, so a pressed button reads LOW. No GPIO
+ * interrupt: the 1 kHz tick ISR samples them (ADR-005 option A). */
+
+/** Make `gpio` an input with the internal pull-up on and no interrupt. */
+esp_err_t hal_gpio_button_init(int gpio);
+
+/** Read the raw levels of two inputs in one go (true = HIGH = released for a pull-up button).
+ *  Safe to call from an ISR. */
+void hal_gpio_button_read_both(int gpio_a, int gpio_b, bool *a_high, bool *b_high);
 
 /* ---- Data-ready edge (T07, ADR-001) ------------------------------------------------------------
  * One rising-edge input whose ISR lives in IRAM, here in board_hal, because only board_hal may use

@@ -1,0 +1,751 @@
+<title>T10 Buttons</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: one reading column, same look as T06-T09; sections follow one press from the contact to the log line; traces are drawn like analyzer lanes */
+:root {
+  --bg: #f3f5f8; --panel: #ffffff; --fg: #18202b; --muted: #5a6676; --line: #d5dbe4;
+  --accent: #1f4fa8; --accent-soft: #e3ebf8; --hot: #b45a00; --hot-soft: #fbeedd; --ok: #1d7a46; --ok-soft: #e1f2e8;
+  --bus: #6b3fa0; --bus-soft: #efe6f8; --console: #101720; --console-fg: #cfe3d6;
+  --warn: #8a6200; --warn-soft: #fbf0cc; --alarm: #b3261e; --alarm-soft: #fbe4e2; --led-off: #c9d1dc;
+  --display: "Space Grotesk", "Segoe UI", sans-serif; --body: "IBM Plex Sans", "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0f141b; --panel: #171e28; --fg: #e3e8ef; --muted: #96a2b3; --line: #2b3646;
+  --accent: #7ea6ef; --accent-soft: #1c2a43; --hot: #f0a04b; --hot-soft: #3a2a17; --ok: #5cc98a; --ok-soft: #173326;
+  --bus: #b892ec; --bus-soft: #2c2140; --console: #0a0e13; --console-fg: #cfe3d6;
+  --warn: #e8c14a; --warn-soft: #362d12; --alarm: #ff8a80; --alarm-soft: #3d1e1c; --led-off: #34404f; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #0f141b; --panel: #171e28; --fg: #e3e8ef; --muted: #96a2b3; --line: #2b3646;
+  --accent: #7ea6ef; --accent-soft: #1c2a43; --hot: #f0a04b; --hot-soft: #3a2a17; --ok: #5cc98a; --ok-soft: #173326;
+  --bus: #b892ec; --bus-soft: #2c2140; --console: #0a0e13; --console-fg: #cfe3d6;
+  --warn: #e8c14a; --warn-soft: #362d12; --alarm: #ff8a80; --alarm-soft: #3d1e1c; --led-off: #34404f; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font: 16px/1.55 var(--body); }
+.wrap { max-width: 900px; margin: 0 auto; padding-block: 32px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 28px; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; }
+h1 { font-size: 2rem; } h2 { font-size: 1.35rem; } h3 { font-size: 1.05rem; }
+p { margin: 0; max-width: 68ch; }
+ul, ol { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 6px; }
+.eyebrow { font: 600 .75rem var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 22px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+code, .mono { font-family: var(--mono); font-size: .92em; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; font-variant-numeric: tabular-nums; width: 100%; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: .8rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+td code { white-space: nowrap; }
+.note { color: var(--muted); font-size: .9rem; }
+.concepts { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.concept { border: 1px solid var(--line); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.concept b { font-family: var(--display); font-size: 1.02rem; }
+.done li { list-style: none; position: relative; }
+.done ul { padding-left: 1.6em; }
+.done li::before { content: ""; position: absolute; left: -1.5em; top: .3em; width: .9em; height: .9em; border: 2px solid var(--accent); border-radius: 3px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.btn { font: 500 .9rem var(--mono); border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 6px; padding: 7px 12px; cursor: pointer; }
+.btn[aria-pressed="true"] { background: var(--accent); color: var(--panel); border-color: var(--accent); }
+.btn.scn { border-color: var(--accent); }
+.btn:disabled { opacity: .45; cursor: default; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--hot); outline-offset: 2px; }
+select { font: 500 .9rem var(--mono); border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 6px; padding: 6px 8px; max-width: 100%; }
+label { font-size: .92rem; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+figure { margin: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+figcaption { color: var(--muted); font-size: .9rem; max-width: 70ch; }
+/* diagrams */
+svg { display: block; }
+svg text { fill: var(--fg); font-family: var(--mono); }
+svg .mut { fill: var(--muted); }
+svg .box { fill: var(--panel); stroke: var(--fg); stroke-width: 1.5; }
+svg .isr { fill: var(--hot-soft); stroke: var(--hot); stroke-width: 1.5; }
+svg .queue { fill: var(--bus-soft); stroke: var(--bus); stroke-width: 1.5; }
+svg .ctrl { fill: var(--bg); stroke: var(--muted); stroke-width: 1.5; }
+svg .newbox { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; }
+svg .newline { fill: none; stroke: var(--accent); stroke-width: 1.3; stroke-dasharray: 7 4; }
+svg .con { fill: var(--console); stroke: var(--console); }
+svg .t-con { fill: var(--console-fg); }
+svg .wire { stroke: var(--fg); stroke-width: 1.6; fill: none; }
+svg .flow { stroke: var(--fg); stroke-width: 1.6; fill: none; }
+svg .qflow { stroke: var(--bus); stroke-width: 1.8; fill: none; }
+svg .ah { fill: var(--fg); } svg .ahq { fill: var(--bus); }
+svg .t-acc { fill: var(--accent); } svg .t-bus { fill: var(--bus); } svg .t-hot { fill: var(--hot); } svg .t-ok { fill: var(--ok); }
+svg .led-on { fill: var(--ok); stroke: var(--ok); }
+svg .dotfill { fill: var(--fg); }
+svg .node { fill: var(--fg); }
+/* trace */
+svg .tr-raw { stroke: var(--muted); stroke-width: 2; fill: none; }
+svg .tr-deb { stroke: var(--accent); stroke-width: 2.4; fill: none; }
+svg .tick { stroke: var(--line); stroke-width: 1; }
+svg .s-lo { fill: var(--accent); stroke: var(--accent); stroke-width: 1.5; }
+svg .s-hi { fill: var(--panel); stroke: var(--muted); stroke-width: 1.5; }
+svg .cnt { fill: var(--hot); opacity: .75; }
+svg .cntfull { fill: var(--hot); }
+svg .lim { stroke: var(--hot); stroke-width: 1.2; stroke-dasharray: 4 3; }
+svg .evline { stroke: var(--ok); stroke-width: 2; }
+svg .evflag { fill: var(--ok-soft); stroke: var(--ok); stroke-width: 1.2; }
+svg .t-evf { fill: var(--ok); }
+svg .contact { stroke: var(--fg); stroke-width: 1.2; stroke-dasharray: 3 3; }
+.predict-box { border: 2px solid var(--accent); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.choice { display: flex; flex-wrap: wrap; gap: 8px; }
+.choice label { border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer; font-family: var(--mono); }
+.choice input { margin-right: 6px; accent-color: var(--accent); }
+.reveal { font-family: var(--mono); font-size: .9rem; border-left: 3px solid var(--accent); padding: 4px 12px; }
+.ctlgrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+.ctlgroup { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ctlgroup > span { font: 600 .72rem var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.stepbox { font-family: var(--mono); font-size: .92rem; border-left: 3px solid var(--hot); padding: 6px 12px; min-height: 2.6em; }
+/* two-button simulator */
+.pads { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.pad { font: 600 1rem var(--mono); border: 2px solid var(--fg); border-radius: 10px; background: var(--panel); color: var(--fg);
+  padding: 18px 8px; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.pad small { font: 400 .75rem var(--mono); color: var(--muted); }
+.pad.down { background: var(--accent); color: var(--panel); border-color: var(--accent); }
+.pad.down small { color: var(--panel); }
+.pad:disabled { opacity: .45; cursor: default; }
+.lock { border: 1px dashed var(--accent); border-radius: 8px; padding: 10px 12px; font-size: .92rem; display: flex; flex-direction: column; gap: 8px; }
+.conv { border: 1px dashed var(--accent); border-radius: 8px; padding: 10px 12px; font-size: .92rem; }
+.statusbar { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.stat > span { font: 600 .7rem var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.stat b { font: 600 1.3rem var(--mono); font-variant-numeric: tabular-nums; }
+.led { width: 22px; height: 22px; border-radius: 50%; background: var(--led-off); border: 2px solid var(--line); display: inline-block; vertical-align: middle; }
+.led.on { background: var(--ok); border-color: var(--ok); box-shadow: 0 0 10px var(--ok); }
+.chordbar { position: relative; height: 12px; border-radius: 6px; background: var(--bg); border: 1px solid var(--line); overflow: hidden; }
+.chordbar .fill { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--hot); }
+.chordbar .mk { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--fg); opacity: .6; }
+.chordlbl { position: relative; height: 1.1em; font: .7rem var(--mono); color: var(--muted); }
+.chordlbl span { position: absolute; transform: translateX(-50%); }
+canvas { display: block; width: 100%; height: 380px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font: .82rem var(--mono); color: var(--muted); }
+.legend i { display: inline-block; width: 12px; height: 12px; vertical-align: middle; margin-right: 6px; border-radius: 2px; }
+.console { background: var(--console); color: var(--console-fg); border-radius: 8px; padding: 10px 12px; font: .82rem/1.6 var(--mono); min-height: 7.4em; max-height: 15em; overflow: auto; white-space: pre; }
+.turn { background: var(--hot-soft); border-color: var(--hot); }
+.turn ol { gap: 10px; }
+@media (max-width: 680px) { .ctlgrid { grid-template-columns: 1fr; } h1 { font-size: 1.6rem; } section { padding: 16px; } canvas { height: 360px; } }
+@media (prefers-reduced-motion: no-preference) { .btn, .pad { transition: background .1s, border-color .1s; } }
+</style>
+
+<div class="wrap">
+  <header style="display:flex;flex-direction:column;gap:8px">
+    <span class="eyebrow">Equipment Monitor · T10 · §4 Buttons · §9 Timing</span>
+    <h1>One press, one event</h1>
+    <p>Until now the device only measured. Now the operator talks to it with two buttons. A button contact bounces, and the MODE button has four meanings. In T10 every press must become exactly one event of the right kind, and you measure how long that takes.</p>
+    <p class="note">You built half of this already. In the dental curing light a 1 kHz gptimer ISR read a button into a shift register. T10 reuses that idea, adds a second button and a part that gives each press a name.</p>
+  </header>
+
+  <section>
+    <span class="eyebrow">Three new ideas</span>
+    <div class="concepts">
+      <div class="concept"><b>Debounce</b><span>The decoder accepts a new button level only when 8 samples in a row agree. At 1 kHz that is 8 ms. Shorter flickers never reach the next stage.</span></div>
+      <div class="concept"><b>Classifier</b><span>The part that turns debounced edges and hold times into named events. It returns at most one event per call, once per tick.</span></div>
+      <div class="concept"><b>Chord</b><span>Both buttons held at the same time. While both are held, <code>chord_held_ms</code> says how long. The chord event comes when one of the two is let go.</span></div>
+    </div>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>event</th><th>when (ADR-005)</th><th>later used for</th></tr></thead>
+        <tbody>
+          <tr><td><code>ACK_PRESS</code></td><td>debounced press edge of ACK</td><td>acknowledge the alarm</td></tr>
+          <tr><td><code>MODE_PRESS</code></td><td>debounced press edge of MODE</td><td>LED feedback and latency only</td></tr>
+          <tr><td><code>MODE_SHORT</code></td><td>released before 2000 ms, and no second press within 300 ms after the release</td><td>active ↔ standby</td></tr>
+          <tr><td><code>MODE_DOUBLE</code></td><td>second press edge within 300 ms after the first release</td><td>black-box dump (T13)</td></tr>
+          <tr><td><code>MODE_LONG</code></td><td>2000 ms of continuous hold while ACK is up, once</td><td>go to sleep (T16)</td></tr>
+          <tr><td><code>CHORD_HANG</code></td><td>both held ≥ 3000 ms and &lt; 6000 ms, sent when either is released</td><td>simulated hang (T14)</td></tr>
+          <tr><td><code>CHORD_CRASH</code></td><td>both held ≥ 6000 ms, sent when either is released</td><td>simulated crash (T14)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <span class="eyebrow">Steps 1, 4, 5 · the path of one press</span>
+    <h2>From the contact to the log line</h2>
+    <figure>
+      <div class="scroll">
+        <svg viewBox="0 0 900 330" style="width:100%;min-width:700px;height:auto" role="img" aria-label="Pipeline. The button connects GPIO4 or GPIO5 to ground; an internal pull-up of about 45 kilo-ohm holds the pin at 3.3 V, so pressed reads LOW. Every 1 ms the gptimer tick ISR reads both pins and stamps the time of a raw edge. Inside the ISR the button_decoder, a plain C component, debounces with 8 equal samples and then classifies the press. At most one event per tick goes through xQueueSendFromISR into the queue. The control task on core 0 receives it, toggles the green LED on GPIO11 on every press edge, and prints btn event t equals milliseconds lat_us equals edge to event.">
+          <defs>
+            <marker id="a-fg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+            <marker id="a-q" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="ahq"/></marker>
+          </defs>
+          <!-- button + pull-up schematic -->
+          <text x="16" y="30" font-size="12.5" font-weight="600">button</text>
+          <text x="16" y="46" font-size="10" class="mut">×2, J1-4 / J1-5</text>
+          <text x="62" y="70" font-size="11" text-anchor="middle">3V3</text>
+          <line x1="50" y1="76" x2="74" y2="76" class="wire"/>
+          <line x1="62" y1="76" x2="62" y2="88" class="wire"/>
+          <path d="M62 88 l7 4 l-14 7 l14 7 l-14 7 l14 7 l-7 4" class="wire"/>
+          <text x="80" y="110" font-size="10" class="mut">≈45 kΩ</text>
+          <text x="80" y="123" font-size="10" class="mut">internal</text>
+          <line x1="62" y1="124" x2="62" y2="140" class="wire"/>
+          <circle cx="62" cy="140" r="3.2" class="node"/>
+          <line x1="62" y1="140" x2="160" y2="140" class="wire"/>
+          <text x="96" y="134" font-size="10.5">GPIO4/5</text>
+          <line x1="62" y1="140" x2="62" y2="170" class="wire"/>
+          <line x1="62" y1="170" x2="80" y2="196" class="wire"/>
+          <circle cx="62" cy="170" r="2.5" class="node"/>
+          <circle cx="62" cy="200" r="2.5" class="node"/>
+          <line x1="62" y1="200" x2="62" y2="214" class="wire"/>
+          <line x1="48" y1="214" x2="76" y2="214" class="wire"/>
+          <line x1="53" y1="219" x2="71" y2="219" class="wire"/>
+          <line x1="58" y1="224" x2="66" y2="224" class="wire"/>
+          <text x="86" y="190" font-size="10" class="mut">contact</text>
+          <text x="16" y="252" font-size="10.5">released = HIGH</text>
+          <text x="16" y="268" font-size="10.5" class="t-acc">pressed = LOW</text>
+          <path d="M160 140 H184" class="flow" marker-end="url(#a-fg)"/>
+          <!-- ISR -->
+          <rect x="186" y="16" width="390" height="236" rx="8" class="isr"/>
+          <text x="200" y="38" font-size="12.5" font-weight="600" class="t-hot">tick ISR · gptimer 1 kHz</text>
+          <text x="200" y="55" font-size="10.5" class="mut">hal_tick · runs every 1 ms</text>
+          <rect x="200" y="96" width="104" height="84" rx="6" class="box"/>
+          <text x="212" y="118" font-size="11.5" font-weight="600">read</text>
+          <text x="212" y="136" font-size="10">both pins</text>
+          <text x="212" y="152" font-size="10" class="t-hot">t_edge</text>
+          <text x="212" y="166" font-size="10" class="t-hot">stamped</text>
+          <path d="M304 138 H322" class="flow" marker-end="url(#a-fg)"/>
+          <text x="306" y="130" font-size="9" class="mut">0/1</text>
+          <rect x="324" y="96" width="112" height="84" rx="6" class="newbox"/>
+          <text x="336" y="118" font-size="11.5" font-weight="600" class="t-acc">debounce</text>
+          <text x="336" y="136" font-size="10">8 equal</text>
+          <text x="336" y="150" font-size="10">samples</text>
+          <text x="336" y="166" font-size="10" class="mut">per button</text>
+          <path d="M436 138 H454" class="flow" marker-end="url(#a-fg)"/>
+          <rect x="456" y="96" width="108" height="84" rx="6" class="newbox"/>
+          <text x="468" y="118" font-size="11.5" font-weight="600" class="t-acc">classify</text>
+          <text x="468" y="136" font-size="10">edges +</text>
+          <text x="468" y="150" font-size="10">hold times</text>
+          <text x="468" y="166" font-size="10" class="mut">≤ 1 event</text>
+          <rect x="316" y="70" width="254" height="154" rx="8" class="newline"/>
+          <text x="326" y="86" font-size="10" class="t-acc">button_decoder · feed() once per tick</text>
+          <text x="326" y="214" font-size="10" class="t-acc">plain C · host tests · no ESP-IDF</text>
+          <text x="200" y="242" font-size="10" class="mut">then xQueueSendFromISR (full queue: drop counted)</text>
+          <!-- queue -->
+          <path d="M576 138 H602" class="qflow" marker-end="url(#a-q)"/>
+          <text x="578" y="130" font-size="9.5" class="t-bus">event</text>
+          <rect x="604" y="108" width="80" height="60" rx="6" class="queue"/>
+          <text x="616" y="132" font-size="12" font-weight="600" class="t-bus">queue</text>
+          <text x="616" y="152" font-size="10" class="mut">+ t_edge</text>
+          <path d="M684 138 H706" class="qflow" marker-end="url(#a-q)"/>
+          <!-- control task -->
+          <rect x="708" y="16" width="180" height="236" rx="8" class="ctrl"/>
+          <text x="720" y="38" font-size="12.5" font-weight="600">control task</text>
+          <text x="720" y="55" font-size="10.5" class="mut">core 0 · receives</text>
+          <circle cx="736" cy="104" r="11" class="led-on"/>
+          <text x="756" y="100" font-size="10.5">green LED</text>
+          <text x="756" y="114" font-size="10" class="mut">GPIO11</text>
+          <text x="720" y="142" font-size="10.5">toggle on every</text>
+          <text x="720" y="157" font-size="10.5">press edge</text>
+          <text x="720" y="186" font-size="10" class="t-hot">lat_led_us =</text>
+          <text x="720" y="201" font-size="10" class="t-hot">now − t_edge</text>
+          <text x="720" y="232" font-size="10" class="mut">temporary, until T12</text>
+          <!-- console -->
+          <path d="M798 252 V272" class="flow" marker-end="url(#a-fg)"/>
+          <rect x="452" y="274" width="436" height="44" rx="6" class="con"/>
+          <text x="466" y="301" font-size="11.5" class="t-con">btn &lt;event&gt; t=&lt;ms&gt; lat_us=&lt;edge→event&gt;</text>
+          <text x="186" y="301" font-size="10" class="mut">serial log, one line per event</text>
+        </svg>
+      </div>
+      <figcaption>Only the blue boxes are new logic. The orange box is hardware glue in <code>board_hal</code>; it may not decide anything about meanings. The decoder gets two plain levels and a time, so the host tests can feed it any press you can describe.</figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <span class="eyebrow">Steps 2, 3 · the debounce, sample by sample</span>
+    <h2>Bounce trace</h2>
+    <p>A real contact does not close once. For a few ms it hits, jumps back and hits again. The ISR only sees the dots: one sample per 1 ms tick. The counter counts samples in a row that disagree with the debounced level. A sample that agrees sets it back to 0. When it reaches 8, the debounced level flips.</p>
+
+    <div class="ctlgrid">
+      <div class="ctlgroup">
+        <span>Signal</span>
+        <div class="row">
+          <button class="btn scn" id="tb-clean" type="button" aria-pressed="true">Clean press</button>
+          <button class="btn scn" id="tb-glitch" type="button" aria-pressed="false">Noise glitch · 2 ms</button>
+        </div>
+        <div class="predict-box">
+          <b>Before you run it: a bouncy press with a 7 ms burst. How many <code>ACK_PRESS</code> events?</b>
+          <div class="choice" role="radiogroup" aria-label="Your prediction">
+            <label><input type="radio" name="bpred" id="bp-0" value="0">0</label>
+            <label><input type="radio" name="bpred" id="bp-1" value="1">1</label>
+            <label><input type="radio" name="bpred" id="bp-2" value="2 or 3">2 or 3</label>
+            <label><input type="radio" name="bpred" id="bp-4" value="4 or more">4 or more</label>
+          </div>
+          <div class="row">
+            <button class="btn scn" id="tb-bouncy" type="button" aria-pressed="false" disabled>Bouncy press · 7 ms</button>
+            <span class="note" id="bp-hint">Pick a prediction to unlock it.</span>
+          </div>
+          <div class="reveal" id="bp-reveal" hidden></div>
+        </div>
+      </div>
+      <div class="ctlgroup">
+        <span>Change the experiment</span>
+        <label for="t-burst">bounce burst length: <b class="mono" id="t-burst-v">7 ms</b></label>
+        <input type="range" id="t-burst" min="1" max="7" step="1" value="7">
+        <label for="t-phase">first contact at: <b class="mono" id="t-phase-v">2.4 ms</b></label>
+        <input type="range" id="t-phase" min="2.1" max="3.0" step="0.1" value="2.4">
+        <label for="t-n">samples needed (break it on purpose)</label>
+        <select id="t-n">
+          <option value="8" selected>8 · the project value</option>
+          <option value="4">4</option>
+          <option value="2">2</option>
+          <option value="1">1 · no debounce</option>
+        </select>
+      </div>
+    </div>
+
+    <figure>
+      <div class="scroll"><svg id="trace" viewBox="0 0 860 330" style="width:100%;min-width:620px;height:auto" role="img" aria-label="Bounce trace over 26 ms: the raw pin level, one sample dot per millisecond, the 8-sample counter, the debounced level and the ACK_PRESS events."></svg></div>
+      <figcaption>Filled dot = the sample read LOW (pressed). Hollow dot = HIGH. Your dental shift register uses the same rule: 8 equal bits in a row. The burst pattern is a made-up test signal; your real buttons bounce in their own way.</figcaption>
+    </figure>
+    <div class="stepbox" id="t-status" aria-live="polite"></div>
+  </section>
+
+  <section>
+    <span class="eyebrow">Steps 2, 3, 5 · both buttons, all events</span>
+    <h2>Two-button simulator</h2>
+    <p>This runs a decoder that follows the rules in the table above, at real speed, one tick per ms. Every press and release gets a short bounce, so you can also check "exactly once". Watch the time axis: each event is a flag at the moment the decoder sends it.</p>
+
+    <div class="ctlgrid">
+      <div class="ctlgroup">
+        <span>Scripted presses</span>
+        <div class="row">
+          <button class="btn scn" id="s-single" type="button">Single</button>
+          <button class="btn scn" id="s-long" type="button">Long · 2.5 s</button>
+          <button class="btn scn" id="s-double" type="button" disabled>Double · locked</button>
+        </div>
+        <div class="row">
+          <button class="btn scn" id="s-c2" type="button">Chord · 2 s</button>
+          <button class="btn scn" id="s-c4" type="button">Chord · 4 s</button>
+          <button class="btn scn" id="s-c7" type="button">Chord · 7 s</button>
+        </div>
+        <span>Press them yourself</span>
+        <div class="pads">
+          <button class="pad" id="p-ack" type="button" disabled>ACK<small>GPIO4 · key A</small></button>
+          <button class="pad" id="p-mode" type="button" disabled>MODE<small>GPIO5 · key M</small></button>
+        </div>
+        <div class="lock" id="lock">
+          <span><b>Locked for now:</b> the double-press script and your own presses. Your coach asks you a question about the double press in chat. Answer it there first, then unlock.</span>
+          <div><button class="btn scn" id="b-unlock" type="button">I answered in chat · unlock</button></div>
+        </div>
+        <div class="conv" id="conv" hidden><b>One possible convention.</b> This page sends exactly one event per debounced edge. On the second press of a double it sends <code>MODE_DOUBLE</code> and no <code>MODE_PRESS</code>. A decoder that sends both on two ticks in a row also meets ADR-005. Choose one, and make your host tests agree with it.</div>
+      </div>
+      <div class="ctlgroup">
+        <span>Board</span>
+        <div class="statusbar">
+          <div class="stat"><span>green LED</span><div class="row"><i class="led" id="led"></i><span class="note" id="led-n">0 toggles</span></div></div>
+          <div class="stat"><span>debounced levels</span><b id="lv" style="font-size:1rem">ACK up · MODE up</b></div>
+        </div>
+        <div class="stat">
+          <span>chord_held_ms</span>
+          <b id="ch">0</b>
+          <div class="chordbar" aria-hidden="true"><div class="fill" id="ch-fill"></div><div class="mk" style="left:42.86%"></div><div class="mk" style="left:85.71%"></div></div>
+          <div class="chordlbl" aria-hidden="true"><span style="left:0;transform:none">0</span><span style="left:42.86%">3000</span><span style="left:85.71%">6000</span></div>
+        </div>
+        <span>View</span>
+        <div class="row" role="group" aria-label="Time span">
+          <button class="btn" id="v-3" type="button" aria-pressed="false">last 3 s</button>
+          <button class="btn" id="v-10" type="button" aria-pressed="true">last 10 s</button>
+          <button class="btn" id="v-pause" type="button">Pause</button>
+        </div>
+      </div>
+    </div>
+
+    <figure>
+      <canvas id="tl" aria-label="Time axis of the last seconds: ACK and MODE debounced levels, the events as labelled flags, and chord_held_ms as a ramp with lines at 3000 and 6000 ms."></canvas>
+      <div class="legend">
+        <span><i style="background:var(--accent)"></i>press edge events</span>
+        <span><i style="background:var(--ok)"></i>MODE_SHORT</span>
+        <span><i style="background:var(--bus)"></i>MODE_DOUBLE</span>
+        <span><i style="background:var(--warn)"></i>MODE_LONG</span>
+        <span><i style="background:var(--hot)"></i>CHORD_HANG</span>
+        <span><i style="background:var(--alarm)"></i>CHORD_CRASH</span>
+      </div>
+    </figure>
+    <div class="row" style="justify-content:space-between">
+      <span class="note">Simulated serial log, newest first</span>
+      <button class="btn" id="b-clear" type="button">Clear log</button>
+    </div>
+    <div class="console" id="log" aria-label="Simulated serial log" aria-live="off"></div>
+    <p class="note">Model: decoder rules and times from ADR-005 (8 samples, 300 ms, 2000 ms, 3000 ms, 6000 ms). Bounce: every raw change flickers for 5 ms (a made-up pattern). The real log line also has <code>lat_us</code>; the page does not model it, you measure it on the bench in step 5. <code>t</code> is simulated ms since the page loaded. The two scripted presses on the left of the trace ran when the page opened.</p>
+  </section>
+
+  <section class="done">
+    <span class="eyebrow">Done when (Verified result)</span>
+    <ul>
+      <li>Host tests: at least 10 pass, including the 7 ms bounce burst and the long press cancelled by ACK.</li>
+      <li>20 ACK presses → exactly 20 <code>ACK_PRESS</code>.</li>
+      <li>20 single MODE presses at least 0.5 s apart → 20 <code>MODE_PRESS</code> and 20 <code>MODE_SHORT</code>.</li>
+      <li>10 double presses → 10 <code>MODE_DOUBLE</code> and <b>0</b> <code>MODE_SHORT</code>.</li>
+      <li>MODE held 2.5 s → 1 <code>MODE_LONG</code>, 0 <code>MODE_SHORT</code>.</li>
+      <li>Both held ≈ 4 s → <code>CHORD_HANG</code>; ≈ 7 s → <code>CHORD_CRASH</code>; ≈ 2 s → no chord event.</li>
+      <li><code>lat_led_us</code> ≤ 12 000 for every one of 20 presses; ISR max duration &lt; 5 µs; queue drops = 0.</li>
+      <li>Camera: the green LED changes on every press, 20 of 20 visible.</li>
+    </ul>
+  </section>
+
+  <section class="turn">
+    <span class="eyebrow">Your turn</span>
+    <h2>Guiding prompts for the control questions</h2>
+    <ol>
+      <li>After you unlock the simulator, run "Single", then press MODE twice quickly yourself. Put the two traces side by side in your head. Up to which moment do they look exactly the same? Then look at the green LED: which events make it change?</li>
+      <li>Run "Chord · 4 s" and "Chord · 7 s". Now imagine a decoder that starts the hang action at the 3 s mark. Follow the 7 s run second by second from that moment, with §7 open next to you.</li>
+      <li>In the bounce trace, move "first contact at" from one end to the other. For each end, read the time from the dashed contact line to the <code>ACK_PRESS</code> flag. Then look at the pipeline: which boxes come after the decoder, and does each of them take time?</li>
+      <li>How many bytes is <code>chord_held_ms</code>, and how many does the ESP32-S3 write in one store? Do the same count for a struct with two fields. Then let the 1 kHz tick interrupt the task at the worst moment while it reads.</li>
+    </ol>
+  </section>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const SVGNS = "http://www.w3.org/2000/svg";
+
+/*MODEL-START*/
+/* decoder: one call per 1 ms tick, levels are GPIO levels (0 = pressed), returns one event name or null */
+const DEB_N = 8, DBL_MS = 300, LONG_MS = 2000, HANG_MS = 3000, CRASH_MS = 6000;
+function decNew() {
+  return { b: [{ p: false, cnt: 0 }, { p: false, cnt: 0 }], ph: "idle", tDown: 0, tRel: 0,
+           chordOn: false, tChord: 0, chordHeld: 0, pend: [] };
+}
+function deb(s, pressed, n) {
+  if (pressed !== s.p) { if (++s.cnt >= n) { s.p = pressed; s.cnt = 0; return pressed ? 1 : -1; } }
+  else s.cnt = 0;
+  return 0;
+}
+function decFeed(d, ackLevel, modeLevel, now) {
+  const out = [];
+  const ea = deb(d.b[0], ackLevel === 0, DEB_N), em = deb(d.b[1], modeLevel === 0, DEB_N);
+  const ack = d.b[0].p, mode = d.b[1].p;
+  if (d.chordOn && !(ack && mode)) {           /* one of the two let go */
+    const h = now - d.tChord;
+    if (h >= CRASH_MS) out.push("CHORD_CRASH"); else if (h >= HANG_MS) out.push("CHORD_HANG");
+    d.chordOn = false; d.chordHeld = 0;
+  }
+  if (d.ph === "wait" && now - d.tRel >= DBL_MS) { out.push("MODE_SHORT"); d.ph = "idle"; }
+  if (ea === 1) out.push("ACK_PRESS");
+  if (em === 1) {
+    if (d.ph === "wait") { out.push("MODE_DOUBLE"); d.ph = "used"; }
+    else { out.push("MODE_PRESS"); d.ph = "down"; d.tDown = now; }
+  }
+  if (!d.chordOn && ack && mode) { d.chordOn = true; d.tChord = now; if (d.ph === "down") d.ph = "used"; }
+  if (d.chordOn) d.chordHeld = now - d.tChord;
+  if (d.ph === "down" && !ack && now - d.tDown >= LONG_MS) { out.push("MODE_LONG"); d.ph = "used"; }
+  if (em === -1) { if (d.ph === "down") { d.ph = "wait"; d.tRel = now; } else if (d.ph === "used") d.ph = "idle"; }
+  for (const e of out) d.pend.push(e);
+  return d.pend.length ? d.pend.shift() : null;
+}
+/* raw contact for the simulator: intervals {d, u} in ms, 5 ms bounce after every change */
+const BPAT = [1, 0, 1, 0, 1];
+function rawPressed(list, T) {
+  let p = false;
+  for (const iv of list) {
+    if (T < iv.d || T >= iv.u + BPAT.length) continue;
+    let v;
+    if (T - iv.d < BPAT.length && T < iv.u) v = BPAT[T - iv.d] === 1;
+    else if (T >= iv.u) v = BPAT[T - iv.u] !== 1;
+    else v = true;
+    p = p || v;
+  }
+  return p;
+}
+const SCRIPTS = {
+  single: { span: 3000, ack: [], mode: [[0, 150]] },
+  double: { span: 3000, ack: [], mode: [[0, 120], [250, 370]] },
+  long:   { span: 10000, ack: [], mode: [[0, 2500]] },
+  c2:     { span: 10000, ack: [[0, 2160]], mode: [[60, 2060]] },
+  c4:     { span: 10000, ack: [[0, 4160]], mode: [[60, 4060]] },
+  c7:     { span: 10000, ack: [[0, 7160]], mode: [[60, 7060]] }
+};
+/* bounce trace: raw level as a function of time in ms (true = pressed) */
+function traceRaw(kind, c, L) {
+  if (kind === "clean") return t => t >= c;
+  if (kind === "glitch") return t => t >= c && t < c + 2;
+  const p = [0.08, 0.13, 0.12, 0.15, 0.14, 0.16, 0.22], edges = [c];
+  let acc = c; for (const f of p) { acc += f * L; edges.push(acc); }
+  return t => { if (t < c) return false; if (t >= edges[edges.length - 1]) return true;
+    for (let k = 0; k < p.length; k++) if (t < edges[k + 1]) return k % 2 === 0; return true; };
+}
+function traceRun(kind, c, L, n, tEnd) {
+  const f = traceRaw(kind, c, L), s = { p: false, cnt: 0 }, samples = [];
+  for (let k = 1; k <= tEnd; k++) {
+    const pressed = f(k), e = deb(s, pressed, n);
+    samples.push({ t: k, pressed, cnt: s.cnt, flip: e !== 0, deb: s.p, ev: e === 1 });
+  }
+  return { f, samples };
+}
+/*MODEL-END*/
+
+/* ---------- bounce trace (SVG) ---------- */
+const TR = { kind: "clean", c: 2.4, L: 7, n: 8, tEnd: 26 };
+function el(name, attrs, text) {
+  const e = document.createElementNS(SVGNS, name);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function drawTrace() {
+  const svg = $("trace"); while (svg.firstChild) svg.removeChild(svg.firstChild);
+  const run = traceRun(TR.kind, TR.c, TR.L, TR.n, TR.tEnd);
+  const x0 = 96, x1 = 840, X = t => x0 + t / TR.tEnd * (x1 - x0);
+  const raw = { hi: 30, lo: 70 }, cnt = { y0: 100, y1: 176 }, dbl = { hi: 200, lo: 236 }, evY = 262;
+  /* tick grid */
+  for (let k = 0; k <= TR.tEnd; k++) svg.appendChild(el("line", { x1: X(k), y1: 20, x2: X(k), y2: 288, class: "tick" }));
+  /* lane labels */
+  [["raw pin", (raw.hi + raw.lo) / 2], ["counter", (cnt.y0 + cnt.y1) / 2], ["debounced", (dbl.hi + dbl.lo) / 2], ["event", evY + 8]]
+    .forEach(([s, y]) => svg.appendChild(el("text", { x: 10, y: y + 4, "font-size": 12, "font-weight": 600 }, s)));
+  svg.appendChild(el("text", { x: x0 - 6, y: raw.hi + 4, "font-size": 10, "text-anchor": "end", class: "mut" }, "HIGH"));
+  svg.appendChild(el("text", { x: x0 - 6, y: raw.lo + 4, "font-size": 10, "text-anchor": "end", class: "mut" }, "LOW"));
+  /* raw trace, fine steps */
+  let d = "", prev = null;
+  for (let i = 0; i <= TR.tEnd * 20; i++) {
+    const t = i / 20, y = run.f(t) ? raw.lo : raw.hi;
+    if (prev === null) d = `M${X(t)} ${y}`; else if (y !== prev) d += ` H${X(t)} V${y}`;
+    prev = y;
+  }
+  d += ` H${X(TR.tEnd)}`;
+  svg.appendChild(el("path", { d, class: "tr-raw" }));
+  /* contact line */
+  svg.appendChild(el("line", { x1: X(TR.c), y1: 20, x2: X(TR.c), y2: 288, class: "contact" }));
+  svg.appendChild(el("text", { x: X(TR.c) + 4, y: 18, "font-size": 10 }, `first contact ${TR.c.toFixed(1)} ms`));
+  /* counter limit */
+  const Yc = v => cnt.y1 - v / TR.n * (cnt.y1 - cnt.y0);
+  svg.appendChild(el("line", { x1: x0, y1: Yc(TR.n), x2: x1, y2: Yc(TR.n), class: "lim" }));
+  svg.appendChild(el("text", { x: x0 - 6, y: Yc(TR.n) + 4, "font-size": 10, "text-anchor": "end", class: "t-hot" }, `${TR.n}`));
+  svg.appendChild(el("text", { x: x0 - 6, y: cnt.y1 + 4, "font-size": 10, "text-anchor": "end", class: "mut" }, "0"));
+  svg.appendChild(el("line", { x1: x0, y1: cnt.y1, x2: x1, y2: cnt.y1, class: "tick" }));
+  /* debounced trace */
+  let dd = `M${x0} ${dbl.hi}`, py = dbl.hi;
+  const bw = (x1 - x0) / TR.tEnd * 0.5;
+  run.samples.forEach(s => {
+    const shown = s.flip ? TR.n : s.cnt;
+    const y = s.pressed ? raw.lo : raw.hi;
+    svg.appendChild(el("circle", { cx: X(s.t), cy: y, r: 4.2, class: s.pressed ? "s-lo" : "s-hi" }));
+    if (shown > 0) {
+      svg.appendChild(el("rect", { x: X(s.t) - bw / 2, y: Yc(shown), width: bw, height: cnt.y1 - Yc(shown), class: s.flip ? "cntfull" : "cnt" }));
+      svg.appendChild(el("text", { x: X(s.t), y: Yc(shown) - 4, "font-size": 10, "text-anchor": "middle" }, String(shown)));
+    }
+    const ny = s.deb ? dbl.lo : dbl.hi;
+    if (ny !== py) { dd += ` H${X(s.t)} V${ny}`; py = ny; }
+    if (s.ev) {
+      svg.appendChild(el("line", { x1: X(s.t), y1: dbl.lo, x2: X(s.t), y2: evY, class: "evline" }));
+      svg.appendChild(el("rect", { x: X(s.t) - 2, y: evY, width: 84, height: 20, rx: 3, class: "evflag" }));
+      svg.appendChild(el("text", { x: X(s.t) + 4, y: evY + 14, "font-size": 10.5, "font-weight": 600, class: "t-evf" }, "ACK_PRESS"));
+    }
+  });
+  dd += ` H${X(TR.tEnd)}`;
+  svg.appendChild(el("path", { d: dd, class: "tr-deb" }));
+  svg.appendChild(el("text", { x: x0 - 6, y: dbl.hi + 4, "font-size": 10, "text-anchor": "end", class: "mut" }, "up"));
+  svg.appendChild(el("text", { x: x0 - 6, y: dbl.lo + 4, "font-size": 10, "text-anchor": "end", class: "mut" }, "down"));
+  /* axis */
+  for (let k = 0; k <= TR.tEnd; k += 2) svg.appendChild(el("text", { x: X(k), y: 306, "font-size": 10, "text-anchor": "middle", class: "mut" }, String(k)));
+  svg.appendChild(el("text", { x: x1, y: 324, "font-size": 10, "text-anchor": "end", class: "mut" }, "time in ms · one tick per ms"));
+  const nEv = run.samples.filter(s => s.ev).length;
+  const names = { clean: "Clean press", glitch: "Noise glitch, 2 ms", bouncy: `Bouncy press, ${TR.L} ms burst` };
+  $("t-status").textContent = `${names[TR.kind]}, ${TR.n} sample${TR.n > 1 ? "s" : ""} needed: ${nEv} ACK_PRESS event${nEv === 1 ? "" : "s"}.`;
+  return nEv;
+}
+function setKind(k) {
+  TR.kind = k;
+  ["tb-clean", "tb-glitch", "tb-bouncy"].forEach(id => $(id).setAttribute("aria-pressed", String(id === "tb-" + k)));
+  const n = drawTrace();
+  if (k === "bouncy" && $("bp-reveal").hidden) {
+    const c = document.querySelector('input[name="bpred"]:checked');
+    $("bp-reveal").hidden = false;
+    $("bp-reveal").innerHTML = `Your prediction: <b>${c ? c.value : "–"}</b>. Model with ${TR.n} samples: <b>${n}</b> ACK_PRESS.<br>Look at the counter row: how many times did it climb and fall back to 0 before it reached ${TR.n}?`;
+  }
+}
+document.querySelectorAll('input[name="bpred"]').forEach(r => r.onchange = () => { $("tb-bouncy").disabled = false; $("bp-hint").textContent = ""; });
+$("tb-clean").onclick = () => setKind("clean");
+$("tb-glitch").onclick = () => setKind("glitch");
+$("tb-bouncy").onclick = () => setKind("bouncy");
+$("t-burst").oninput = () => { TR.L = +$("t-burst").value; $("t-burst-v").textContent = TR.L + " ms"; $("tb-bouncy").textContent = `Bouncy press · ${TR.L} ms`; drawTrace(); };
+$("t-phase").oninput = () => { TR.c = +$("t-phase").value; $("t-phase-v").textContent = TR.c.toFixed(1) + " ms"; drawTrace(); };
+$("t-n").onchange = () => { TR.n = +$("t-n").value; drawTrace(); };
+
+/* ---------- two-button simulator ---------- */
+const S = { T: 0, iv: { ack: [], mode: [] }, man: { ack: null, mode: null }, dec: decNew(),
+  lv: { ack: [{ t: 0, p: false }], mode: [{ t: 0, p: false }] }, ev: [], chord: [], log: [],
+  led: false, toggles: 0, span: 10000, playing: true, last: 0, carry: 0, busyUntil: 0, unlocked: false };
+const PRESS_EVENTS = { ACK_PRESS: 1, MODE_PRESS: 1, MODE_DOUBLE: 1 };
+const EV_COL = { ACK_PRESS: "--accent", MODE_PRESS: "--accent", MODE_SHORT: "--ok", MODE_DOUBLE: "--bus",
+  MODE_LONG: "--warn", CHORD_HANG: "--hot", CHORD_CRASH: "--alarm" };
+
+function simTick() {
+  S.T++;
+  const a = rawPressed(S.iv.ack, S.T), m = rawPressed(S.iv.mode, S.T);
+  const pa = S.dec.b[0].p, pm = S.dec.b[1].p;
+  const e = decFeed(S.dec, a ? 0 : 1, m ? 0 : 1, S.T);
+  if (S.dec.b[0].p !== pa) S.lv.ack.push({ t: S.T, p: S.dec.b[0].p });
+  if (S.dec.b[1].p !== pm) S.lv.mode.push({ t: S.T, p: S.dec.b[1].p });
+  if (S.T % 20 === 0) S.chord.push({ t: S.T, h: S.dec.chordHeld });
+  if (e) {
+    S.ev.push({ t: S.T, name: e });
+    S.log.unshift(`btn ${e} t=${S.T}`);
+    if (S.log.length > 40) S.log.pop();
+    if (PRESS_EVENTS[e]) { S.led = !S.led; S.toggles++; }
+  }
+}
+function prune() {
+  const keep = S.T - 12000;
+  S.ev = S.ev.filter(x => x.t > keep);
+  S.chord = S.chord.filter(x => x.t > keep);
+  ["ack", "mode"].forEach(k => {
+    while (S.lv[k].length > 1 && S.lv[k][1].t < keep) S.lv[k].shift();
+    S.iv[k] = S.iv[k].filter(iv => iv.u + 10 > S.T);
+  });
+}
+function runScript(name, offline) {
+  const sc = SCRIPTS[name], t0 = S.T + 100;
+  let end = t0;
+  ["ack", "mode"].forEach(k => sc[k].forEach(([d, u]) => { S.iv[k].push({ d: t0 + d, u: t0 + u }); end = Math.max(end, t0 + u); }));
+  S.busyUntil = end + DBL_MS + 60;
+  setSpan(sc.span);
+  if (offline) while (S.T < S.busyUntil) simTick();
+  scriptButtons();
+}
+function scriptButtons() {
+  const busy = S.T < S.busyUntil;
+  ["s-single", "s-long", "s-c2", "s-c4", "s-c7"].forEach(id => $(id).disabled = busy);
+  $("s-double").disabled = busy || !S.unlocked;
+}
+/* hand presses */
+function padDown(k) {
+  if (!S.unlocked || S.man[k]) return;
+  S.man[k] = { d: S.T + 1, u: Infinity }; S.iv[k].push(S.man[k]);
+  $("p-" + k).classList.add("down");
+}
+function padUp(k) {
+  if (!S.man[k]) return;
+  S.man[k].u = Math.max(S.T + 1, S.man[k].d + 1); S.man[k] = null;
+  $("p-" + k).classList.remove("down");
+}
+["ack", "mode"].forEach(k => {
+  const p = $("p-" + k);
+  p.addEventListener("pointerdown", ev => { ev.preventDefault(); try { p.setPointerCapture(ev.pointerId); } catch (e) {} padDown(k); });
+  ["pointerup", "pointercancel", "lostpointercapture"].forEach(n => p.addEventListener(n, () => padUp(k)));
+  p.addEventListener("keydown", ev => { if ((ev.key === " " || ev.key === "Enter") && !ev.repeat) { ev.preventDefault(); padDown(k); } });
+  p.addEventListener("keyup", ev => { if (ev.key === " " || ev.key === "Enter") { ev.preventDefault(); padUp(k); } });
+  p.addEventListener("contextmenu", ev => ev.preventDefault());
+});
+const KEYS = { a: "ack", m: "mode" };
+document.addEventListener("keydown", ev => {
+  const k = KEYS[(ev.key || "").toLowerCase()];
+  if (!k || ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  if (ev.target && /INPUT|SELECT|TEXTAREA/.test(ev.target.tagName)) return;
+  padDown(k);
+});
+document.addEventListener("keyup", ev => { const k = KEYS[(ev.key || "").toLowerCase()]; if (k) padUp(k); });
+window.addEventListener("blur", () => { padUp("ack"); padUp("mode"); });
+
+$("b-unlock").onclick = () => {
+  S.unlocked = true; $("lock").hidden = true; $("conv").hidden = false;
+  $("p-ack").disabled = false; $("p-mode").disabled = false;
+  $("s-double").textContent = "Double"; scriptButtons();
+};
+$("s-single").onclick = () => runScript("single");
+$("s-double").onclick = () => { if (S.unlocked) runScript("double"); };
+$("s-long").onclick = () => runScript("long");
+$("s-c2").onclick = () => runScript("c2");
+$("s-c4").onclick = () => runScript("c4");
+$("s-c7").onclick = () => runScript("c7");
+function setSpan(ms) { S.span = ms; $("v-3").setAttribute("aria-pressed", String(ms === 3000)); $("v-10").setAttribute("aria-pressed", String(ms === 10000)); }
+$("v-3").onclick = () => { setSpan(3000); drawTl(); };
+$("v-10").onclick = () => { setSpan(10000); drawTl(); };
+$("v-pause").onclick = () => { S.playing = !S.playing; $("v-pause").textContent = S.playing ? "Pause" : "Play"; };
+$("b-clear").onclick = () => { S.log = []; renderPanel(); };
+
+function renderPanel() {
+  $("led").classList.toggle("on", S.led);
+  $("led-n").textContent = `${S.toggles} toggle${S.toggles === 1 ? "" : "s"}`;
+  $("lv").textContent = `ACK ${S.dec.b[0].p ? "down" : "up"} · MODE ${S.dec.b[1].p ? "down" : "up"}`;
+  const h = S.dec.chordHeld;
+  $("ch").textContent = String(h);
+  $("ch-fill").style.width = Math.min(100, h / 7000 * 100) + "%";
+  $("log").textContent = S.log.length ? S.log.join("\n") : "(no events yet)";
+}
+function drawTl() {
+  const cv = $("tl"), dpr = window.devicePixelRatio || 1;
+  const W = cv.clientWidth || 860, H = cv.clientHeight || 380;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const g = cv.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const fg = css("--fg"), mut = css("--muted"), line = css("--line"), acc = css("--accent"), hot = css("--hot"), mono = css("--mono");
+  const narrow = W < 520, x0 = narrow ? 62 : 92, x1 = W - 10;
+  const X = t => x1 - (S.T - t) / S.span * (x1 - x0);
+  const lanes = { ack: [16, 46], mode: [60, 90] }, evTop = 106, rowH = 26, chord = [196, H - 44];
+  g.font = (narrow ? "10px " : "11px ") + mono; g.textBaseline = "middle";
+  /* level lanes */
+  [["ack", "ACK"], ["mode", "MODE"]].forEach(([k, name]) => {
+    const [y0, y1] = lanes[k];
+    g.fillStyle = mut; g.textAlign = "right"; g.fillText(name, x0 - 8, (y0 + y1) / 2);
+    g.strokeStyle = line; g.lineWidth = 1; g.beginPath(); g.moveTo(x0, y1); g.lineTo(x1, y1); g.stroke();
+    const L = S.lv[k];
+    for (let i = 0; i < L.length; i++) {
+      if (!L[i].p) continue;
+      const ta = L[i].t, tb = i + 1 < L.length ? L[i + 1].t : S.T;
+      const xa = Math.max(x0, X(ta)), xb = X(tb); if (xb < x0) continue;
+      g.fillStyle = acc; g.globalAlpha = .3; g.fillRect(xa, y0, xb - xa, y1 - y0); g.globalAlpha = 1;
+      g.strokeStyle = acc; g.lineWidth = 2; g.beginPath(); g.moveTo(xa, y1); g.lineTo(xa, y0); g.lineTo(xb, y0); if (i + 1 < L.length) g.lineTo(xb, y1); g.stroke();
+    }
+  });
+  g.fillStyle = mut; g.textAlign = "left"; g.fillText("pressed", x0 + 4, lanes.ack[0] - 8 < 6 ? 8 : lanes.ack[0] - 6);
+  /* events: flags in three rows */
+  g.textAlign = "right"; g.fillStyle = mut; g.fillText("events", x0 - 8, evTop + rowH * 1.5);
+  const rowEnd = [-1e9, -1e9, -1e9];
+  S.ev.filter(e => X(e.t) >= x0 - 1).forEach(e => {
+    const x = X(e.t), c = css(EV_COL[e.name]);
+    const label = narrow ? e.name.replace("MODE_", "M_").replace("CHORD_", "C_") : e.name;
+    const tw = g.measureText(label).width + 8;
+    let r = rowEnd.findIndex(end => end < x - 3); if (r < 0) r = 2;
+    rowEnd[r] = x + tw;
+    const y = evTop + r * rowH;
+    g.strokeStyle = c; g.lineWidth = 1.6; g.beginPath(); g.moveTo(x, lanes.ack[0]); g.lineTo(x, y + rowH - 4); g.stroke();
+    g.fillStyle = css("--panel"); g.fillRect(x, y + 2, tw, rowH - 6);
+    g.strokeStyle = c; g.lineWidth = 1.2; g.strokeRect(x + .5, y + 2.5, tw - 1, rowH - 7);
+    g.fillStyle = c; g.textAlign = "left"; g.fillText(label, x + 4, y + rowH / 2);
+  });
+  /* chord_held_ms ramp */
+  const [c0, c1] = chord, Yh = h => c1 - Math.min(h, 7500) / 7500 * (c1 - c0);
+  g.fillStyle = mut; g.textAlign = "right"; g.fillText("chord_held", x0 - 8, c0 + 6); g.fillText("ms", x0 - 8, c0 + 20);
+  [0, 3000, 6000].forEach(v => {
+    g.strokeStyle = v ? hot : line; g.lineWidth = 1; g.setLineDash(v ? [5, 4] : []);
+    g.beginPath(); g.moveTo(x0, Yh(v)); g.lineTo(x1, Yh(v)); g.stroke(); g.setLineDash([]);
+    g.fillStyle = v ? hot : mut; g.textAlign = "right"; g.fillText(String(v), x0 - 8, Yh(v));
+  });
+  g.strokeStyle = hot; g.lineWidth = 2; g.beginPath();
+  let started = false;
+  S.chord.filter(p => X(p.t) >= x0).forEach(p => { const x = X(p.t), y = Yh(p.h); if (!started) { g.moveTo(x, y); started = true; } else g.lineTo(x, y); });
+  if (started) g.stroke();
+  /* time axis */
+  g.textAlign = "center"; g.textBaseline = "top"; g.fillStyle = mut;
+  const step = S.span === 3000 ? 500 : 2000;
+  for (let s = 0; s <= S.span; s += step) {
+    const x = X(S.T - s);
+    g.strokeStyle = line; g.beginPath(); g.moveTo(x, H - 30); g.lineTo(x, H - 24); g.stroke();
+    g.fillText(s === 0 ? "now" : "−" + (s / 1000) + " s", Math.min(x1 - 14, Math.max(x0 + 12, x)), H - 20);
+  }
+}
+function frame(ts) {
+  if (S.playing) {
+    const dt = Math.min(100, ts - (S.last || ts));
+    S.carry += dt;
+    let n = 0;
+    while (S.carry >= 1) { S.carry -= 1; simTick(); n++; }
+    if (n) { if (S.T % 500 < n) prune(); scriptButtons(); drawTl(); renderPanel(); }
+  }
+  S.last = ts;
+  requestAnimationFrame(frame);
+}
+window.addEventListener("resize", drawTl);
+
+/* first frame: a clean trace, and one single press plus one long press already in the simulator */
+drawTrace();
+for (let k = 0; k < 400; k++) simTick();
+runScript("single", true);
+for (let k = 0; k < 700; k++) simTick();
+runScript("long", true);
+for (let k = 0; k < 600; k++) simTick();
+setSpan(10000);
+scriptButtons(); drawTl(); renderPanel();
+requestAnimationFrame(frame);
+</script>

@@ -33,6 +33,9 @@
  *      (10 mg noise floor, user's decision: duty 3 from the sensor noise was faintly visible at rest).
  * T09: the control task runs each window through a threshold per signal (hysteresis + > 200 ms
  *      qualification, analysis/threshold.h) and logs every level change: `level vib NORMAL->ALARM t=<ms>`.
+ * T10: a 1 kHz gptimer tick (main/buttons.c, core 0) samples both buttons into the button_decoder and
+ *      sends each event to the control task, which logs it with its latency and toggles the green LED
+ *      on every press edge (temporary feedback until T12).
  */
 
 #include <inttypes.h>
@@ -47,6 +50,7 @@
 #include "app_config.h"
 #include "board_pins.h"
 #include "bmp280.h"
+#include "buttons.h"
 #include "control_task.h"
 #include "mpu6050.h"
 #include "sampler_task.h"
@@ -308,6 +312,11 @@ void app_main(void)
     /* Before the sampler: its first window goes into the control task's queue. */
     if (!control_task_start()) {
         ESP_LOGE(TAG_BOOT, "control task not created");
+    }
+    /* T10: the 1 kHz button tick. Started from app_main, so its interrupt sits on core 0 with the
+     * control task, away from the sampler's data-ready ISR on core 1. */
+    if (!buttons_start()) {
+        ESP_LOGE(TAG_BOOT, "buttons not started");
     }
 
     /* The I2C bus and both sensors are brought up by sensors_boot(), which the sampler task runs

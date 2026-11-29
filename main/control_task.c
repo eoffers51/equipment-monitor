@@ -10,7 +10,12 @@
 #include "esp_log.h"
 
 #include "app_config.h"
+#include "board_pins.h"
+#include "buttons.h"
+#include "hal_gpio.h"
 #include "hal_ledc.h"
+#include "hal_tick.h"
+#include "hal_time.h"
 #include "threshold.h"
 
 static const char *TAG = "control";
@@ -26,6 +31,7 @@ static QueueHandle_t s_evt_q;
  * aligned load/store is a single instruction on the ESP32-S3, so the reader never sees half a value;
  * volatile makes the compiler re-read it every time instead of keeping a copy in a register. */
 static volatile uint32_t s_drops;
+static volatile uint32_t s_isr_drops; /* the same for control_post_from_isr(): only the tick ISR writes it */
 
 static TaskHandle_t s_task;
 
@@ -59,6 +65,18 @@ typedef struct {
     uint32_t ledc_err; /* hal_ledc_set_duty failures */
     analysis_result_t last;
 } window_stats_t;
+
+/* T10: once a second, the tick's health: ticks in the last second (1000), longest ISR, losses. */
+static void log_tick_stats(void)
+{
+    static uint32_t ticks_before;
+    hal_tick_stats_t ts;
+    hal_tick_get_stats(&ts);
+    const uint32_t per_s = ts.ticks - ticks_before; /* unsigned: right across a wrap */
+    ticks_before = ts.ticks;
+    ESP_LOGI(TAG, "tick ticks=%" PRIu32 " isr_max_ns=%" PRIu32 " isr_drops=%" PRIu32 " fifo_ovf=%" PRIu32, per_s,
+             ts.isr_max_ns, s_isr_drops, buttons_fifo_overflows());
+}
 
 static void log_windows(const window_stats_t *ws)
 {
@@ -124,6 +142,25 @@ static void feed_thresholds(const analysis_result_t *w)
     }
 }
 
+/* T10 step 5: log every button event; on every press edge toggle the green LED FIRST and only then log,
+ * because the log line takes milliseconds. lat_us = contact -> event left the ISR (debounce + tick),
+ * lat_led_us = contact -> LED pin changed (adds the queue and this task's wake-up): the §9 figure. */
+static void handle_button(const app_btn_evt_t *b)
+{
+    static bool green_on;
+    const btn_event_type_t type = b->ev.type;
+    const char *name = button_decoder_event_name(type);
+    if (type == BTN_ACK_PRESS || type == BTN_MODE_PRESS) {
+        green_on = !green_on;
+        (void)hal_gpio_led_set(PIN_LED_GREEN, green_on); /* TEMPORARY T10 feedback; T12's indicator owns green */
+        const int64_t t_led_us = hal_time_now_us();
+        ESP_LOGI(TAG, "btn %s t=%" PRIu32 " lat_us=%" PRId64 " lat_led_us=%" PRId64, name, now_ms(),
+                 b->t_isr_us - b->t_edge_us, t_led_us - b->t_edge_us);
+    } else {
+        ESP_LOGI(TAG, "btn %s t=%" PRIu32, name, now_ms());
+    }
+}
+
 static void control_task(void *arg)
 {
     (void)arg;
@@ -162,8 +199,12 @@ static void control_task(void *arg)
             /* Counting windows, not reading a clock: 20 windows = 1000 samples = 1 s of MPU time. */
             if (ws.windows >= APP_CONTROL_LOG_EVERY_WINDOWS) {
                 log_windows(&ws);
+                log_tick_stats();
                 ws = (window_stats_t){0};
             }
+            break;
+        case EVT_BUTTON:
+            handle_button(&evt.button);
             break;
         default:
             break;
@@ -184,7 +225,18 @@ bool control_post(const app_evt_t *evt)
 {
     /* Timeout 0: the caller is the 1 kHz sampler; waiting for room would stall the next sample. */
     if (s_evt_q == NULL || xQueueSend(s_evt_q, evt, 0) != pdTRUE) {
-        s_drops++; /* only the sampler posts in T08: one writer, so ++ needs no lock */
+        s_drops++; /* only the sampler posts from a task: one writer, so ++ needs no lock */
+        return false;
+    }
+    return true;
+}
+
+bool control_post_from_isr(const app_evt_t *evt, BaseType_t *woke)
+{
+    /* FromISR: never blocks. *woke tells the ISR whether the control task now outranks what it
+     * interrupted, so the ISR can switch to it at once (that is part of the §9 latency). */
+    if (s_evt_q == NULL || xQueueSendFromISR(s_evt_q, evt, woke) != pdTRUE) {
+        s_isr_drops++;
         return false;
     }
     return true;

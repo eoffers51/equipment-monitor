@@ -36,7 +36,7 @@ Companion to `TASK.md` (the spec). Section numbers like **§2** refer to that fi
 | T07 | Data-ready interrupt → sampler task, jitter, lost samples | Timing | §1, §9 | | ☑ 2026-11-28 (CQs skipped, owed) |
 | T08 | Analysis: dynamic RMS, temperature mean, blue load LED | Analysis | §2, §5 | `analysis` | ☑ 2026-11-29 (CQs deferred to project end) |
 | T09 | Thresholds: hysteresis + 200 ms qualification | Analysis | §2 | `analysis` (threshold) | ☑ 2026-11-29 (CQs deferred to project end) |
-| T10 | Tick ISR + button decoder + latency instrumentation | Buttons | §4, §9 | `button_decoder` | ☐ |
+| T10 | Tick ISR + button decoder + latency instrumentation | Buttons | §4, §9 | `button_decoder` | ☑ 2026-11-29 (CQs deferred to project end) |
 | T11 | Device FSM and LED patterns on paper | FSM | §3, §4, §5 | | ☐ |
 | T12 | FSM + indicator implementation, integration, latency | FSM | §3, §4, §5, §9 | `monitor_fsm`, `indicator` | ☐ |
 | T13 | Black box in RTC RAM, dump on double press | Black box | §6 | `blackbox` | ☐ |
@@ -290,6 +290,10 @@ Steps:
 - Serial log: 20 ACK presses → exactly 20 `ACK_PRESS`; 20 single MODE presses at least 0.5 s apart → 20 `MODE_PRESS` and 20 `MODE_SHORT`; 10 double presses → 10 `MODE_DOUBLE`, **0** `MODE_SHORT`; MODE held 2.5 s → 1 `MODE_LONG`, 0 `MODE_SHORT`; both held ≈ 4 s → `CHORD_HANG`; ≈ 7 s → `CHORD_CRASH`; both held ≈ 2 s → nothing.
 - `lat_led_us` ≤ 12 000 for every one of 20 presses; ISR max duration < 5 µs; queue drops = 0.
 - Camera: the green LED changes on every press (20 of 20 visible).
+
+**Amended 2026-11-29 (T10 bench, user's decision).**
+- ISR duration: **< 5 µs in a tick without an event, < 20 µs in a tick that sends one.** Measured with the whole tick path in IRAM: 3.2–3.4 µs idle, 8.4–9.4 µs (once 17.3) when `xQueueSendFromISR` runs; the send itself (spinlock, 32-byte copy, task wake-up, all in IRAM/ROM) costs ≈ 5.5 µs. From flash the idle tick took 27–65 µs.
+- Every debounced press edge gives a `*_PRESS` (ADR-005 amendment): a double press logs `MODE_PRESS, MODE_PRESS, MODE_DOUBLE`, so 10 doubles also give 20 `MODE_PRESS`; "both held ≈ 2 s → nothing" means no chord, LONG or SHORT event (the two press edges still appear).
 
 **Control questions**
 1. Why does a double-press-capable button make the *short* action late by design, and which §9 reaction is still inside 20 ms?

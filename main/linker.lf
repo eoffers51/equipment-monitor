@@ -1,0 +1,7 @@
+# The main/ functions that run inside the 1 kHz tick ISR (T10): in IRAM, like everything else on
+# that path. main/ may not use IRAM_ATTR (ADR-006), so the placement lives here.
+[mapping:main]
+archive: libmain.a
+entries:
+    buttons:tick_cb (noflash)
+    control_task:control_post_from_isr (noflash)

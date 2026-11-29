@@ -1,0 +1,7 @@
+# Place the whole decoder in IRAM: it runs inside the 1 kHz tick ISR (T10). From flash, cache misses
+# made that ISR take 27-65 us instead of a few. A linker fragment, not IRAM_ATTR, so the C source stays
+# hardware-free plain C11 (ADR-006) and still builds on the host with gcc.
+[mapping:button_decoder]
+archive: libbutton_decoder.a
+entries:
+    * (noflash)

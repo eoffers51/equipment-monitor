@@ -2,12 +2,15 @@
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "esp_attr.h"
 #include "esp_timer.h"
 
 /* Milliseconds per second, to turn a time in ms into ticks with configTICK_RATE_HZ (ticks/s). */
 #define HAL_MS_PER_S 1000U
 
-int64_t hal_time_now_us(void)
+/* IRAM: also called from the 1 kHz tick ISR (T10), where a flash-cache miss costs µs.
+ * esp_timer_get_time() itself is already in IRAM. */
+IRAM_ATTR int64_t hal_time_now_us(void)
 {
     /* One 64-bit µs clock for every timestamp, so events from different tasks compare directly. */
     return esp_timer_get_time();

@@ -60,3 +60,19 @@ The 20 ms budget is met for every *press edge* (ACK action, MODE feedback). The 
 1. [ ] T10: `hal_tick` (gptimer 1 kHz) + `hal_gpio_button_read()`; decoder + ≥ 10 host tests; serial log of every event with `lat_us`.
 2. [ ] T12: FSM consumes the events; latency table (20 presses each mode).
 3. [ ] T15: latency re-measured in standby (≤ 50 ms).
+
+## Amendment 2026-11-29 (T10 checkpoint 1, confirmed by the learner)
+
+Details the decision above left open; the learner asked Claude to work them out and confirmed the result.
+
+- **Pending FIFO.** "At most one event per call" stays, but several events can be due in one tick: `MODE_PRESS` + `MODE_DOUBLE` on the second press of a double, `ACK_PRESS` + `MODE_PRESS` when both buttons go down in the same ms, up to three at once. The decoder keeps a 4-slot FIFO; each `button_decoder_feed()` adds what is due and returns the oldest, so a second event comes 1 ms later. A full FIFO is counted (`overflows`), never silent. Consequence: **every** debounced press edge yields a `*_PRESS` (a double press logs `MODE_PRESS, MODE_PRESS, MODE_DOUBLE`), and the control task's LED feedback is simply "on every `*_PRESS`".
+- **Edge timestamp with a quiet rule.** `t_edge_ms` is the first raw change after at least `debounce` ms of quiet (raw equal to the debounced level). Inside a bounce burst it keeps the first contact (the latency includes the whole bounce); a noise glitch followed by quiet leaves no stale stamp for the next press.
+- **MODE classifier states** IDLE → HELD → WAIT_SECOND → (SHORT after > 300 ms | second press ≤ 300 ms → HELD_DOUBLE). `MODE_LONG` only from HELD, once, with ACK up and the press not part of a chord. Any chord during a MODE press marks that press "used": no `MODE_SHORT` and no `MODE_LONG` from it (this is the "long cancelled by ACK" case).
+- **Chord** starts when the second button goes down; `chord_held_ms` = now − start while both are held, else 0. Classified when either is released: ≥ 6000 `CHORD_CRASH`, ≥ 3000 `CHORD_HANG`, less nothing.
+- **Known side effect, accepted:** the start of a chord produces an `ACK_PRESS`, so it also acknowledges an alarm.
+- **Levels in, not pins:** the decoder takes `ack_down` / `mode_down` booleans; the ISR maps "LOW = pressed". All times are compared as unsigned differences, so `now_ms` may wrap.
+- Timings (debounce 8, double 300, long 2000, hang 3000, crash 6000 ms) are passed in a config struct at init (the logic component cannot see `app_config.h`); main/ fills it from `app_config.h`.
+
+## Amendment 2026-11-29 (T10 bench, user's decision): ISR budget
+
+Measured with the cycle counter around the tick callback: from flash 27–65 µs (cache misses), so the whole tick path was moved to IRAM (`IRAM_ATTR` in board_hal, `linker.lf` fragments for `button_decoder` and `main/`, `CONFIG_GPIO_CTRL_FUNC_IN_IRAM=y`). In IRAM: 3.2–3.4 µs per tick without an event, 8.4–9.4 µs (once 17.3 µs) in a tick that calls `xQueueSendFromISR`. The "< 5 µs" target is replaced by **< 5 µs without an event, < 20 µs with one**: the send's ≈ 5.5 µs is the FreeRTOS SMP cost, happens only in the few ticks around a press, and costs nothing against §9 (press → LED 7.02 ms of 20 ms). A cheaper hand-off (ISR ring buffer + task notification) was considered and not taken.

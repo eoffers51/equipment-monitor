@@ -8,6 +8,8 @@
 
 #include <stdbool.h>
 
+#include "freertos/FreeRTOS.h"
+
 #include "events.h"
 
 /** Create the queue (static storage) and the task, pinned to APP_CONTROL_CORE. Call once from
@@ -19,3 +21,7 @@ bool control_task_start(void);
  *  event is dropped and counted, never waited for: the sampler must not block on the control task.
  *  Returns false if it was dropped. */
 bool control_post(const app_evt_t *evt);
+
+/** The same from an ISR (T10 tick). Sets *woke to pdTRUE if the control task should run next; the ISR
+ *  hands that back to the kernel. Drops are counted separately from control_post()'s (one writer each). */
+bool control_post_from_isr(const app_evt_t *evt, BaseType_t *woke);

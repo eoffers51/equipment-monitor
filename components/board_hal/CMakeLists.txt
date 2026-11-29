@@ -9,7 +9,10 @@
 # - esp_driver_gpio: driver/gpio.h for hal_gpio.c (each peripheral driver is its own IDF component).
 # - esp_driver_ledc: driver/ledc.h for hal_ledc.c.
 # - esp_driver_i2c: driver/i2c_master.h for hal_i2c.c (the new i2c_master driver, constraint 3).
+# - esp_driver_gptimer: driver/gptimer.h for hal_tick.c (T10). esp_hw_support (esp_cpu.h) and esp_rom
+#   (esp_rom_sys.h) for its cycle-count timing.
 # freertos (vTaskDelay in hal_time.c) is a common requirement of every component, so it is not listed.
-idf_component_register(SRCS "hal_sys.c" "hal_time.c" "hal_gpio.c" "hal_ledc.c" "hal_i2c.c"
+idf_component_register(SRCS "hal_sys.c" "hal_time.c" "hal_gpio.c" "hal_ledc.c" "hal_i2c.c" "hal_tick.c"
                        INCLUDE_DIRS "include"
-                       PRIV_REQUIRES esp_system esp_timer esp_driver_gpio esp_driver_ledc esp_driver_i2c)
+                       PRIV_REQUIRES esp_system esp_timer esp_driver_gpio esp_driver_ledc esp_driver_i2c
+                                     esp_driver_gptimer esp_hw_support esp_rom)

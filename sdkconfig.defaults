@@ -9,3 +9,6 @@ CONFIG_FREERTOS_HZ=1000
 # pushed them out of the shared flash cache and 1-2 MPU reads per second took ~510-630 us instead
 # of ~300 (measured: slowest read always ~6 ms after the stats print). With it: read_max ~370 us.
 CONFIG_I2C_ISR_IRAM_SAFE=y
+# T10: gpio_get_level() in IRAM, because the 1 kHz button tick ISR calls it (with the rest of that
+# path in IRAM: hal_tick, hal_time_now_us, button_decoder, main/linker.lf). From flash: 27-65 us ISR.
+CONFIG_GPIO_CTRL_FUNC_IN_IRAM=y
