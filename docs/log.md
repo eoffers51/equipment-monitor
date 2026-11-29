@@ -413,3 +413,22 @@ Open: sampler read_max up to 552 µs.
 ### Control questions
 
 Deferred to the end of the project (learner's decision, 2026-11-29).
+
+## T11 Device FSM and LED patterns on paper (2026-11-29)
+
+### Results
+
+`docs/fsm.md`: 6 × 10 transition table (60 cells, 19 state changes, 18 diagram arrows),
+conventions (start in SLEEP = "not running", input logging outside the FSM,
+STANDBY ⇒ level NORMAL), 5 edge cases, 6 × 4 LED table, overlays, Mermaid diagram.
+Prediction: MODE_SHORT in ALARM → (b) stay in ALARM, "standby sleeps the CPU,
+alarm needs instant response" → matches the table.
+Learner's decisions: MODE_SHORT ignored in WARNING too; a warning in STANDBY goes active;
+the alarm is not latched; ACK in STANDBY restarts the idle timer; yellow off in ALARM_ACK.
+Headers: `monitor_fsm.h` (action bits = execution order), `indicator.h` (indicator_t keeps
+the press and reset-code timestamps: deviation from the TASKS.md signature).
+Host build with both stubs: 56 tests pass, 0 warnings; no esp_/FreeRTOS in either component.
+
+### Control questions
+
+Deferred to the end of the project (learner's decision, 2026-11-29).

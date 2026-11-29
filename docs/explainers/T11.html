@@ -1,0 +1,819 @@
+<title>T11 Device FSM</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: one reading column, same look as T06-T10; the page goes from the method (a small filled table) to the real map (only fixed arrows), the worksheet, the LED timeline and the overlay layers */
+:root {
+  --bg: #f3f5f8; --panel: #ffffff; --fg: #18202b; --muted: #5a6676; --line: #d5dbe4;
+  --accent: #1f4fa8; --accent-soft: #e3ebf8; --hot: #b45a00; --hot-soft: #fbeedd; --ok: #1d7a46; --ok-soft: #e1f2e8;
+  --bus: #6b3fa0; --bus-soft: #efe6f8;
+  --warn: #8a6200; --warn-soft: #fbf0cc; --alarm: #b3261e; --alarm-soft: #fbe4e2; --led-off: #c9d1dc;
+  --led-g: #1f9d55; --led-y: #d9a400; --led-r: #d0302a; --led-b: #2a6fdb;
+  --display: "Space Grotesk", "Segoe UI", sans-serif; --body: "IBM Plex Sans", "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0f141b; --panel: #171e28; --fg: #e3e8ef; --muted: #96a2b3; --line: #2b3646;
+  --accent: #7ea6ef; --accent-soft: #1c2a43; --hot: #f0a04b; --hot-soft: #3a2a17; --ok: #5cc98a; --ok-soft: #173326;
+  --bus: #b892ec; --bus-soft: #2c2140;
+  --warn: #e8c14a; --warn-soft: #362d12; --alarm: #ff8a80; --alarm-soft: #3d1e1c; --led-off: #34404f;
+  --led-g: #4fd88a; --led-y: #f2cc4a; --led-r: #ff6b62; --led-b: #6ea2ff; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #0f141b; --panel: #171e28; --fg: #e3e8ef; --muted: #96a2b3; --line: #2b3646;
+  --accent: #7ea6ef; --accent-soft: #1c2a43; --hot: #f0a04b; --hot-soft: #3a2a17; --ok: #5cc98a; --ok-soft: #173326;
+  --bus: #b892ec; --bus-soft: #2c2140;
+  --warn: #e8c14a; --warn-soft: #362d12; --alarm: #ff8a80; --alarm-soft: #3d1e1c; --led-off: #34404f;
+  --led-g: #4fd88a; --led-y: #f2cc4a; --led-r: #ff6b62; --led-b: #6ea2ff; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font: 16px/1.55 var(--body); }
+.wrap { max-width: 900px; margin: 0 auto; padding-block: 32px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 28px; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; }
+h1 { font-size: 2rem; } h2 { font-size: 1.35rem; } h3 { font-size: 1.05rem; }
+p { margin: 0; max-width: 68ch; }
+ul, ol { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 6px; }
+.eyebrow { font: 600 .75rem var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 22px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+code, .mono { font-family: var(--mono); font-size: .92em; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; font-variant-numeric: tabular-nums; width: 100%; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: .8rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+td code { white-space: nowrap; }
+.note { color: var(--muted); font-size: .9rem; }
+.concepts { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.concept { border: 1px solid var(--line); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.concept b { font-family: var(--display); font-size: 1.02rem; }
+.done li { list-style: none; position: relative; }
+.done ul { padding-left: 1.6em; }
+.done li::before { content: ""; position: absolute; left: -1.5em; top: .3em; width: .9em; height: .9em; border: 2px solid var(--accent); border-radius: 3px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.btn { font: 500 .9rem var(--mono); border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 6px; padding: 7px 12px; cursor: pointer; }
+.btn[aria-pressed="true"] { background: var(--accent); color: var(--panel); border-color: var(--accent); }
+.btn.ev { border-color: var(--accent); }
+.btn.danger { border-color: var(--alarm); color: var(--alarm); }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--hot); outline-offset: 2px; }
+select, input[type="text"] { font: 500 .85rem var(--mono); border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 6px; padding: 5px 7px; max-width: 100%; }
+label { font-size: .92rem; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+figure { margin: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+figcaption { color: var(--muted); font-size: .9rem; max-width: 70ch; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { font: 500 .8rem var(--mono); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; background: var(--bg); }
+.chip.st { border-color: var(--accent); color: var(--accent); }
+.chip.ac { border-color: var(--bus); color: var(--bus); }
+blockquote { margin: 0; border-left: 3px solid var(--line); padding: 4px 12px; color: var(--muted); font-size: .92rem; max-width: 72ch; }
+/* svg */
+svg { display: block; }
+svg text { fill: var(--fg); font-family: var(--mono); font-size: 13px; }
+svg .mut { fill: var(--muted); }
+svg .sm { font-size: 11.5px; }
+svg .box { fill: var(--panel); stroke: var(--fg); stroke-width: 1.5; }
+svg .actbox { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; }
+svg .lowbox { fill: var(--bg); stroke: var(--muted); stroke-width: 1.5; }
+svg .ovbox { fill: var(--hot-soft); stroke: var(--hot); stroke-width: 1.5; }
+svg .busbox { fill: var(--bus-soft); stroke: var(--bus); stroke-width: 1.5; }
+svg .fix { stroke: var(--accent); stroke-width: 2; fill: none; }
+svg .flow { stroke: var(--fg); stroke-width: 1.5; fill: none; }
+svg .oflow { stroke: var(--hot); stroke-width: 1.8; fill: none; }
+svg .dash { stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 5 4; fill: none; }
+svg .ah { fill: var(--fg); } svg .ahf { fill: var(--accent); } svg .aho { fill: var(--hot); }
+svg .t-acc { fill: var(--accent); } svg .t-hot { fill: var(--hot); } svg .t-bus { fill: var(--bus); }
+svg .startdot { fill: var(--fg); }
+svg .grid { stroke: var(--line); stroke-width: 1; }
+svg .lane-g { stroke: var(--led-g); } svg .lane-y { stroke: var(--led-y); } svg .lane-r { stroke: var(--led-r); } svg .lane-b { stroke: var(--led-b); }
+svg .wave { stroke-width: 2.2; fill: none; }
+svg .ghost { stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 3 3; fill: none; opacity: .8; }
+svg .ovshade { fill: var(--hot-soft); }
+svg .cursor { stroke: var(--fg); stroke-width: 1.5; }
+svg .pwmfill { fill: var(--led-b); opacity: .18; }
+/* dental table */
+.ftab td, .ftab th { font-size: .86rem; }
+.ftab td.ign { color: var(--muted); font-style: italic; }
+.ftab td.hit { background: var(--accent-soft); outline: 2px solid var(--accent); outline-offset: -2px; }
+.ftab tr.cur th { color: var(--accent); }
+.ftab tr.cur td:first-child { color: var(--accent); }
+.walk { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+.panel2 { border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.panel2 > span { font: 600 .72rem var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.statusbar { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.stat > span { font: 600 .68rem var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.stat b { font: 600 1.15rem var(--mono); font-variant-numeric: tabular-nums; }
+.logbox { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: .8rem/1.6 var(--mono); min-height: 6.4em; max-height: 12em; overflow: auto; white-space: pre-wrap; }
+/* LEDs */
+.leds { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; }
+.ledw { display: flex; align-items: center; gap: 8px; font: .85rem var(--mono); }
+.led { width: 24px; height: 24px; border-radius: 50%; background: var(--led-off); border: 2px solid var(--line); display: inline-block; position: relative; overflow: hidden; }
+.led::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--c); opacity: var(--lv, 0); }
+.led.lit { box-shadow: 0 0 12px var(--c); }
+.led.g { --c: var(--led-g); } .led.y { --c: var(--led-y); } .led.r { --c: var(--led-r); } .led.b { --c: var(--led-b); }
+.ctlgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; align-items: end; }
+.ctl { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ctl > span { font: 600 .7rem var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.formula { font-family: var(--mono); font-size: .9rem; border-left: 3px solid var(--accent); padding: 6px 12px; }
+/* worksheet */
+.sheet { border-collapse: separate; border-spacing: 0; width: auto; }
+.sheet th, .sheet td { border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); padding: 4px; }
+.sheet thead th { position: sticky; top: 0; background: var(--panel); font-size: .68rem; letter-spacing: .02em; text-transform: none; font-family: var(--mono); white-space: nowrap; }
+.sheet tbody th { font: 600 .78rem var(--mono); color: var(--fg); text-transform: none; letter-spacing: 0; white-space: nowrap; position: sticky; left: 0; background: var(--panel); z-index: 1; }
+.sheet textarea { width: 150px; min-height: 52px; resize: vertical; font: .76rem/1.35 var(--mono); border: 1px solid var(--line); border-radius: 5px; background: var(--bg); color: var(--fg); padding: 4px 5px; }
+.sheet textarea.ok { border-color: var(--ok); background: var(--ok-soft); }
+.sheet textarea.warn { border-color: var(--hot); background: var(--hot-soft); }
+.sheet select { font-size: .78rem; }
+.sheet input[type="text"] { width: 170px; font-size: .78rem; }
+.meter { display: flex; flex-wrap: wrap; gap: 14px; font: .85rem var(--mono); }
+.meter b { font-variant-numeric: tabular-nums; }
+.issues { font: .82rem/1.55 var(--mono); color: var(--hot); }
+textarea.md { width: 100%; min-height: 9em; font: .78rem/1.45 var(--mono); border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); padding: 8px; box-sizing: border-box; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font: .82rem var(--mono); color: var(--muted); }
+.legend i { display: inline-block; width: 18px; height: 0; border-top: 2px solid; vertical-align: middle; margin-right: 6px; }
+.predict-box { border: 2px solid var(--accent); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.choice { display: flex; flex-wrap: wrap; gap: 8px; }
+.choice label { border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer; font-family: var(--mono); }
+.choice input { margin-right: 6px; accent-color: var(--accent); }
+.reveal { font-family: var(--mono); font-size: .9rem; border-left: 3px solid var(--accent); padding: 4px 12px; }
+.mm { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+.mmcard { border: 1px solid var(--line); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.turn { background: var(--hot-soft); border-color: var(--hot); }
+.turn ol { gap: 10px; }
+@media (max-width: 680px) { .walk, .mm { grid-template-columns: 1fr; } h1 { font-size: 1.6rem; } section { padding: 16px; } }
+@media (prefers-reduced-motion: no-preference) { .btn { transition: background .1s, border-color .1s; } }
+</style>
+
+<div class="wrap">
+  <header style="display:flex;flex-direction:column;gap:8px">
+    <span class="eyebrow">Equipment Monitor · T11 · §3 States · §4 Buttons · §5 LEDs · §8 Sleep</span>
+    <h1>Every state meets every event</h1>
+    <p>T09 gives you a level. T10 gives you button events. Now you decide what the device <i>does</i> with them. You do it on paper first: one table with 6 states and 10 events, one cell for each pair, 60 answers in total. Then a second table says what the four LEDs show in each state.</p>
+    <p class="note">You did this once before. The dental curing light had a 15-cell table in <code>docs/fsm.md</code>. This page uses that table to show the method. The 60-cell table for the monitor is yours to fill. This page does not fill it.</p>
+  </header>
+
+  <section>
+    <span class="eyebrow">Three new ideas</span>
+    <div class="concepts">
+      <div class="concept"><b>State × event table</b><span>Rows are states, columns are events. Each cell says: the next state, and the actions to run. You look up one cell per event.</span></div>
+      <div class="concept"><b>"Ignored" is an answer</b><span>A cell that says "ignored" means you thought about it and nothing should happen. An empty cell means nobody thought about it. Code made from an empty cell does something random.</span></div>
+      <div class="concept"><b>Overlay</b><span>An LED look that does not come from the state. It lies on top of the state's pattern for a while, then goes away. The FSM does not know about it.</span></div>
+    </div>
+  </section>
+
+  <section>
+    <span class="eyebrow">The method, on your old project</span>
+    <h2>The curing light table: 15 cells, all filled</h2>
+    <p>This is your T11 table from the dental project. Send events with the buttons. The page finds the one cell for <i>current state × event</i> and does what the cell says. Watch the grey cells: they are "ignored", and the state does not change.</p>
+    <div class="walk">
+      <div class="panel2">
+        <span>Send an event</span>
+        <div class="row">
+          <button class="btn ev" type="button" data-dev="PLUS">PLUS</button>
+          <button class="btn ev" type="button" data-dev="MINUS">MINUS</button>
+          <button class="btn ev" type="button" data-dev="START">START</button>
+          <button class="btn ev" type="button" data-dev="TICK_1S">TICK_1S</button>
+          <button class="btn ev" type="button" data-dev="TICK10">10 × TICK_1S</button>
+          <button class="btn ev" type="button" data-dev="TIMEOUT">TIMEOUT</button>
+          <button class="btn" type="button" id="dReset">Reset</button>
+        </div>
+        <div class="statusbar">
+          <div class="stat"><span>state</span><b id="dState">IDLE</b></div>
+          <div class="stat"><span>set_s</span><b id="dSet">20</b></div>
+          <div class="stat"><span>remaining_s</span><b id="dRem">0</b></div>
+          <div class="stat"><span>display</span><b id="dDisp">20</b></div>
+          <div class="stat"><span>UV LED</span><b id="dLed">off</b></div>
+        </div>
+      </div>
+      <div class="panel2">
+        <span>What happened</span>
+        <div class="logbox" id="dLog" aria-live="polite">Press an event button.</div>
+      </div>
+    </div>
+    <div class="scroll">
+      <table class="ftab" id="dTable">
+        <thead><tr><th>state × event</th><th>PLUS</th><th>MINUS</th><th>START</th><th>TICK_1S</th><th>TIMEOUT</th></tr></thead>
+        <tbody>
+          <tr data-s="IDLE"><td><b>IDLE</b></td>
+            <td data-e="PLUS">IDLE: set_s + 10 (max 90), show it</td>
+            <td data-e="MINUS">IDLE: set_s − 10 (min 10), show it</td>
+            <td data-e="START"><b>RUNNING</b>: remaining_s = set_s</td>
+            <td data-e="TICK_1S" class="ign">ignored</td>
+            <td data-e="TIMEOUT" class="ign">ignored</td></tr>
+          <tr data-s="RUNNING"><td><b>RUNNING</b></td>
+            <td data-e="PLUS" class="ign">ignored</td>
+            <td data-e="MINUS" class="ign">ignored</td>
+            <td data-e="START"><b>IDLE</b> (abort), show set_s</td>
+            <td data-e="TICK_1S">remaining_s − 1, show it; <b>if 0 → DONE</b></td>
+            <td data-e="TIMEOUT" class="ign">ignored</td></tr>
+          <tr data-s="DONE"><td><b>DONE</b></td>
+            <td data-e="PLUS"><b>IDLE</b>, show set_s</td>
+            <td data-e="MINUS"><b>IDLE</b>, show set_s</td>
+            <td data-e="START"><b>IDLE</b>, show set_s</td>
+            <td data-e="TICK_1S" class="ign">ignored</td>
+            <td data-e="TIMEOUT"><b>IDLE</b>, show set_s</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <ul>
+      <li><b>6 of the 15 cells say "ignored".</b> That is normal. Many events mean nothing in many states. You still write them down.</li>
+      <li><b>A cell can test a value.</b> <code>RUNNING × TICK_1S</code> goes to DONE only <i>if</i> <code>remaining_s</code> reaches 0. Such a test is called a <b>guard</b>. In the monitor, <code>LEVEL_CHANGED</code> carries a level (NORMAL, WARNING or ALARM), so its cells can have guards too.</li>
+      <li><b>Late events exist.</b> Your dental edge cases had a <code>TICK_1S</code> that was still in the queue after an abort. The ignored cell made it harmless.</li>
+    </ul>
+  </section>
+
+  <section>
+    <span class="eyebrow">The monitor: what goes into the table</span>
+    <h2>6 states, 10 events, 8 actions</h2>
+    <div class="chips" aria-label="states">
+      <span class="chip st">NORMAL</span><span class="chip st">WARNING</span><span class="chip st">ALARM</span><span class="chip st">ALARM_ACK</span><span class="chip st">STANDBY</span><span class="chip st">SLEEP</span>
+    </div>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>event</th><th>comes from</th><th>carries / when</th></tr></thead>
+        <tbody>
+          <tr><td><code>LEVEL_CHANGED</code></td><td>thresholds (T09)</td><td>the worst level of vibration and temperature: NORMAL, WARNING or ALARM</td></tr>
+          <tr><td><code>ACK_PRESS</code></td><td>button decoder (T10)</td><td>debounced press edge of ACK</td></tr>
+          <tr><td><code>MODE_SHORT</code></td><td>button decoder</td><td>released before 2000 ms, no second press within 300 ms</td></tr>
+          <tr><td><code>MODE_DOUBLE</code></td><td>button decoder</td><td>second press within 300 ms after the first release</td></tr>
+          <tr><td><code>MODE_LONG</code></td><td>button decoder</td><td>2000 ms hold while ACK is up, once</td></tr>
+          <tr><td><code>CHORD_HANG</code></td><td>button decoder</td><td>both held ≥ 3000 ms and &lt; 6000 ms, sent on release</td></tr>
+          <tr><td><code>CHORD_CRASH</code></td><td>button decoder</td><td>both held ≥ 6000 ms, sent on release</td></tr>
+          <tr><td><code>IDLE_TIMEOUT</code></td><td>60 s idle timer (§8, ADR-004)</td><td>nothing happened for 60 s</td></tr>
+          <tr><td><code>BOOT</code></td><td>start of <code>app_main</code></td><td>the reset reason (<code>esp_reset_reason()</code>)</td></tr>
+          <tr><td><code>WAKE</code></td><td>boot after deep sleep</td><td>the EXT1 mask: which button pin woke the chip (GPIO4 = ACK, GPIO5 = MODE)</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">Two facts from ADR-005 you need for some cells. <code>MODE_PRESS</code> exists in the decoder, but it is not in this list: it only drives LED feedback and the latency log. And the start of a chord also sends an <code>ACK_PRESS</code>.</p>
+    <p>Actions come from a fixed list. A cell may name zero, one or several of them.</p>
+    <div class="chips" aria-label="actions">
+      <span class="chip ac">SET_RATE_ACTIVE</span><span class="chip ac">SET_RATE_STANDBY</span><span class="chip ac">LOG_EVENT</span><span class="chip ac">DUMP_BLACKBOX</span><span class="chip ac">ENTER_DEEP_SLEEP</span><span class="chip ac">SIMULATE_HANG</span><span class="chip ac">SIMULATE_CRASH</span><span class="chip ac">RESTART_IDLE_TIMER</span>
+    </div>
+    <p class="note">Level and state share three names. They are different variables. The <b>level</b> is what the signals say right now (T09). The <b>state</b> is what the device is doing. The table turns one into the other.</p>
+  </section>
+
+  <section>
+    <span class="eyebrow">The map so far</span>
+    <h2>Only the fixed arrows are drawn</h2>
+    <p>TASKS.md and the ADRs already decide a few things. Those are the blue arrows. Every other arrow, and every "ignored", comes from your table.</p>
+    <figure>
+      <div class="scroll">
+        <svg viewBox="0 0 880 410" width="880" style="max-width:100%;height:auto;min-width:640px" role="img" aria-label="Six state boxes. Fixed arrows only: power-on to NORMAL, deep-sleep wake to STANDBY, STANDBY to ALARM with SET_RATE_ACTIVE, ALARM_ACK to NORMAL on level NORMAL, ALARM_ACK to ALARM on level ALARM. IDLE_TIMEOUT counts only in STANDBY.">
+          <defs>
+            <marker id="mF" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ahf"/></marker>
+            <marker id="mK" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ah"/></marker>
+          </defs>
+          <text x="20" y="24" class="mut sm">ACTIVE (1 kHz)</text>
+          <text x="20" y="300" class="mut sm">LOW POWER</text>
+          <line x1="20" y1="268" x2="860" y2="268" class="grid"/>
+          <!-- boxes -->
+          <rect x="40" y="150" width="150" height="50" rx="8" class="actbox"/><text x="115" y="180" text-anchor="middle">NORMAL</text>
+          <rect x="230" y="150" width="150" height="50" rx="8" class="actbox"/><text x="305" y="180" text-anchor="middle">WARNING</text>
+          <rect x="420" y="150" width="150" height="50" rx="8" class="actbox"/><text x="495" y="180" text-anchor="middle">ALARM</text>
+          <rect x="680" y="150" width="150" height="50" rx="8" class="actbox"/><text x="755" y="180" text-anchor="middle">ALARM_ACK</text>
+          <rect x="140" y="320" width="150" height="50" rx="8" class="lowbox"/><text x="215" y="350" text-anchor="middle">STANDBY</text>
+          <rect x="560" y="320" width="150" height="50" rx="8" class="lowbox"/><text x="635" y="350" text-anchor="middle">SLEEP</text>
+          <!-- power-on start -->
+          <circle cx="115" cy="245" r="6" class="startdot"/>
+          <line x1="115" y1="239" x2="115" y2="204" class="fix" marker-end="url(#mF)"/>
+          <text x="128" y="246" class="t-acc sm">power-on / other reset</text>
+          <!-- deep-sleep wake start -->
+          <circle cx="62" cy="345" r="6" class="startdot"/>
+          <line x1="68" y1="345" x2="136" y2="345" class="fix" marker-end="url(#mF)"/>
+          <text x="28" y="392" class="t-acc sm">deep-sleep wake</text>
+          <!-- STANDBY -> ALARM -->
+          <line x1="270" y1="318" x2="470" y2="204" class="fix" marker-end="url(#mF)"/>
+          <text x="392" y="282" class="t-acc sm">LEVEL_CHANGED(ALARM)</text>
+          <text x="392" y="297" class="t-acc sm">/ SET_RATE_ACTIVE</text>
+          <!-- ALARM_ACK -> ALARM -->
+          <line x1="678" y1="168" x2="574" y2="168" class="fix" marker-end="url(#mF)"/>
+          <text x="626" y="190" text-anchor="middle" class="t-acc sm">LEVEL_CHANGED</text>
+          <text x="626" y="204" text-anchor="middle" class="t-acc sm">(ALARM)</text>
+          <!-- ALARM_ACK -> NORMAL, arc over the top -->
+          <path d="M 755 148 Q 435 30 115 148" class="fix" marker-end="url(#mF)"/>
+          <text x="435" y="78" text-anchor="middle" class="t-acc sm">LEVEL_CHANGED(NORMAL)</text>
+          <!-- IDLE_TIMEOUT note -->
+          <text x="300" y="392" class="mut sm">IDLE_TIMEOUT counts only in STANDBY (60 s, §8)</text>
+          <!-- open marker on SLEEP -->
+          <text x="635" y="392" text-anchor="middle" class="mut sm">all 10 cells: your table</text>
+        </svg>
+      </div>
+      <figcaption>Blue = fixed by TASKS.md T11 step 2 and ADR-004. The active row runs the 1 kHz data path, the low-power row does not (§8). How the device gets into WARNING, ALARM, ALARM_ACK, STANDBY or SLEEP from the other boxes is not drawn on purpose.</figcaption>
+    </figure>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>fixed decision</th><th>source</th></tr></thead>
+        <tbody>
+          <tr><td>Power-on (or any reset that is not a deep-sleep wake) starts in <code>NORMAL</code>.</td><td>TASKS T11 step 2, ADR-004</td></tr>
+          <tr><td>A deep-sleep wake starts in <code>STANDBY</code>. The press that woke the chip is consumed, not interpreted.</td><td>ADR-004</td></tr>
+          <tr><td>Going to <code>ALARM</code> from <code>STANDBY</code> switches to the active rate.</td><td>TASKS T11 step 2</td></tr>
+          <tr><td><code>ALARM_ACK</code> → <code>NORMAL</code> when the level is back to NORMAL.</td><td>§3, TASKS T11 step 2</td></tr>
+          <tr><td>A new ALARM level in <code>ALARM_ACK</code> → <code>ALARM</code>.</td><td>§3, TASKS T11 step 2</td></tr>
+          <tr><td><code>IDLE_TIMEOUT</code> only counts in <code>STANDBY</code>. The timer restarts on every event.</td><td>TASKS T11 step 2, ADR-004</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <span class="eyebrow">Your worksheet</span>
+    <h2>60 cells, then 24 LEDs</h2>
+    <p>Fill the cells here if it helps, then copy the result into <code>docs/fsm.md</code>. Write the next state and the actions, for example <code>STATE / ACTION, ACTION</code>, or the word <code>ignored</code>. Guards in plain words are fine: <code>if level ALARM → … else ignored</code>. The page checks only the form: is the cell filled, is a state or "ignored" named, is every UPPER_CASE word on one of the lists. It does not check if your answer is right.</p>
+    <p class="note">Your draft stays in this browser only. Nobody else sees it.</p>
+    <div class="meter" aria-live="polite">
+      <span>cells filled <b id="mFill">0</b> / 60</span>
+      <span>form ok <b id="mOk">0</b></span>
+      <span>check <b id="mWarn">0</b></span>
+      <span>LEDs set <b id="mLed">0</b> / 24</span>
+    </div>
+    <div class="scroll" style="max-height:560px">
+      <table class="sheet" id="sheet"></table>
+    </div>
+    <div class="issues" id="issues"></div>
+    <h3>LED table</h3>
+    <blockquote>Given in TASKS.md T11 step 3: "green 1 Hz (500/500) active, 0.5 Hz (100/1900) in STANDBY; yellow on in WARNING (and while a warning level exists in ALARM_ACK?) — decide; red 5 Hz (100/100) in ALARM, solid in ALARM_ACK; blue = load in every awake state; everything off in SLEEP."</blockquote>
+    <div class="scroll">
+      <table class="sheet" id="ledsheet"></table>
+    </div>
+    <div class="row">
+      <button class="btn" type="button" id="mkMd">Make Markdown</button>
+      <button class="btn" type="button" id="cpMd">Copy</button>
+      <button class="btn danger" type="button" id="clr">Clear my draft</button>
+      <span class="note" id="cpMsg" aria-live="polite"></span>
+    </div>
+    <textarea class="md" id="mdOut" readonly aria-label="Markdown of your tables" placeholder="Press Make Markdown. The two tables appear here, ready for docs/fsm.md."></textarea>
+  </section>
+
+  <section>
+    <span class="eyebrow">LED patterns in time</span>
+    <h2>Four seconds of four LEDs</h2>
+    <p>Each blink pattern is a pure function of the clock. The indicator does not count blinks. It looks at <code>now_ms</code> and decides on or off. That is why <code>indicator_update(state, now_ms, load, overlay)</code> needs <code>now_ms</code> as an input.</p>
+    <div class="formula" id="formula">green on = (now_ms % 1000) &lt; 500</div>
+    <div class="ctlgrid">
+      <label class="ctl"><span>green</span><select id="pG"></select></label>
+      <label class="ctl"><span>yellow</span><select id="pY"></select></label>
+      <label class="ctl"><span>red</span><select id="pR"></select></label>
+      <label class="ctl"><span>blue duty <b id="bVal">102 / 255 = 40 %</b></span><input type="range" id="pB" min="0" max="255" value="102"></label>
+      <label class="ctl"><span>overlay</span><select id="pO">
+        <option value="none">none</option>
+        <option value="chord3">chord held, passes 3 s at t = 1 s</option>
+        <option value="chord6">chord held, passes 6 s at t = 1 s</option>
+        <option value="flash4">reset code 4 (PANIC)</option>
+        <option value="flash6">reset code 6 (TASK_WDT)</option>
+      </select></label>
+      <label class="ctl"><span>speed</span><select id="pS"><option value="1">1 × (real time)</option><option value="0.25">0.25 × (slow)</option></select></label>
+    </div>
+    <div class="row">
+      <button class="btn" type="button" id="play" aria-pressed="false">Play</button>
+      <div class="leds" aria-label="LEDs at the cursor">
+        <span class="ledw"><i class="led g" id="lG"></i>green</span>
+        <span class="ledw"><i class="led y" id="lY"></i>yellow</span>
+        <span class="ledw"><i class="led r" id="lR"></i>red</span>
+        <span class="ledw"><i class="led b" id="lB"></i>blue</span>
+      </div>
+      <span class="mono" id="nowMs">now_ms = 0</span>
+    </div>
+    <label class="ctl"><span>scrub now_ms</span><input type="range" id="scrub" min="0" max="3999" value="0" step="1"></label>
+    <figure>
+      <div class="scroll"><svg id="wave" viewBox="0 0 880 300" width="880" style="max-width:100%;height:auto;min-width:600px" role="img" aria-label="Four LED lanes over 4 seconds; shaded parts are owned by the overlay"></svg></div>
+      <figcaption>The default mix is just an example, not a state. Shaded = an overlay owns this LED at this moment; the dashed line under it is the state pattern that waits underneath. The blue LED runs LEDC PWM at 5 kHz with 8-bit duty (<code>docs/pins.md</code>): in 4 s that is 20 000 PWM periods, too many to draw, so the lane shows the average level.</figcaption>
+    </figure>
+    <div class="legend"><span><i style="border-color:var(--led-g)"></i>LED output</span><span><i style="border-color:var(--muted);border-top-style:dashed"></i>state pattern under an overlay</span></div>
+    <p class="note">Overlay timing from TASKS.md: chord feedback yellow at ≥ 3 s, red at ≥ 6 s (T11 step 3, ADR-005). Reset code: the red LED flashes <code>esp_reset_reason()</code> times, 200 ms on / 300 ms off, then a 1 s pause, once (T14 step 4; PANIC = 4, TASK_WDT = 6 in IDF v6.1.1 <code>esp_system.h</code>). What the other three LEDs do during the code is for you to decide in <code>indicator.h</code>.</p>
+  </section>
+
+  <section>
+    <span class="eyebrow">States vs overlays</span>
+    <h2>Two layers, one owner</h2>
+    <p>The FSM gives one state. The indicator turns the state into a pattern. Overlays come from outside the FSM and lie on top. Only the indicator mixes the layers, and only the indicator writes the four LED levels.</p>
+    <figure>
+      <div class="scroll">
+        <svg viewBox="0 0 880 300" width="880" style="max-width:100%;height:auto;min-width:620px" role="img" aria-label="monitor_fsm sends the state to indicator_update. The chord hold time from button_decoder and the reset reason at boot go straight to the indicator as overlays, not through the FSM. The indicator outputs four LED levels to board_hal.">
+          <defs>
+            <marker id="mA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="ah"/></marker>
+            <marker id="mO" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="aho"/></marker>
+          </defs>
+          <!-- sources -->
+          <rect x="20" y="40" width="190" height="56" rx="8" class="actbox"/>
+          <text x="115" y="64" text-anchor="middle">monitor_fsm</text><text x="115" y="82" text-anchor="middle" class="mut sm">events → state</text>
+          <rect x="20" y="150" width="190" height="56" rx="8" class="busbox"/>
+          <text x="115" y="174" text-anchor="middle">button_decoder</text><text x="115" y="192" text-anchor="middle" class="mut sm">chord_held_ms</text>
+          <rect x="20" y="226" width="190" height="56" rx="8" class="busbox"/>
+          <text x="115" y="250" text-anchor="middle">boot</text><text x="115" y="268" text-anchor="middle" class="mut sm">reset reason</text>
+          <!-- indicator with two layers -->
+          <rect x="330" y="30" width="270" height="250" rx="10" class="box"/>
+          <text x="465" y="54" text-anchor="middle">indicator_update()</text>
+          <rect x="350" y="70" width="230" height="70" rx="6" class="actbox"/>
+          <text x="465" y="98" text-anchor="middle">layer 1: state pattern</text>
+          <text x="465" y="118" text-anchor="middle" class="mut sm">from state + now_ms + load</text>
+          <rect x="350" y="160" width="230" height="70" rx="6" class="ovbox"/>
+          <text x="465" y="188" text-anchor="middle">layer 2: overlay</text>
+          <text x="465" y="208" text-anchor="middle" class="mut sm">wins while it is active</text>
+          <text x="465" y="262" text-anchor="middle" class="mut sm">mix → 4 LED levels</text>
+          <!-- arrows in -->
+          <line x1="210" y1="68" x2="346" y2="100" class="flow" marker-end="url(#mA)"/>
+          <text x="268" y="70" class="sm">state</text>
+          <line x1="210" y1="178" x2="346" y2="190" class="oflow" marker-end="url(#mO)"/>
+          <line x1="210" y1="254" x2="346" y2="210" class="oflow" marker-end="url(#mO)"/>
+          <text x="226" y="150" class="t-hot sm">overlay</text>
+          <!-- not through FSM -->
+          <line x1="115" y1="96" x2="115" y2="148" class="dash"/>
+          <text x="124" y="127" class="mut sm">no path</text>
+          <!-- out -->
+          <rect x="690" y="120" width="170" height="70" rx="8" class="lowbox"/>
+          <text x="775" y="150" text-anchor="middle">board_hal</text><text x="775" y="170" text-anchor="middle" class="mut sm">GPIO 11, 12, 13 · LEDC 14</text>
+          <line x1="600" y1="155" x2="686" y2="155" class="flow" marker-end="url(#mA)"/>
+          <text x="643" y="146" text-anchor="middle" class="sm">g y r b</text>
+        </svg>
+      </div>
+      <figcaption>The chord hold time and the reset code reach the LEDs without a state change. The FSM still gets <code>CHORD_HANG</code> / <code>CHORD_CRASH</code> as events when the chord is released; the yellow/red "you may release now" light is not one of them. Pins from <code>main/board_pins.h</code>.</figcaption>
+    </figure>
+    <p>Try it in the timeline above: pick red 100/100, then the overlay "reset code 6". For 4 s the red LED belongs to the code. The state pattern under it keeps running and is visible again as soon as the overlay ends (use code 4 to see the end inside the window).</p>
+  </section>
+
+  <section>
+    <span class="eyebrow">Two words you will need</span>
+    <h2>Moore and Mealy</h2>
+    <p>Both are ways to say where an FSM's outputs live. Real designs often use both.</p>
+    <div class="mm">
+      <div class="mmcard">
+        <b style="font-family:var(--display)">Moore</b>
+        <p>The output depends only on the current state. You write it inside the state box. It holds as long as the state holds.</p>
+        <svg viewBox="0 0 340 130" role="img" aria-label="Moore: state box RUNNING contains the output UV LED on; the START arrow carries no output.">
+          <defs><marker id="mM" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="ah"/></marker></defs>
+          <rect x="10" y="40" width="90" height="46" rx="8" class="box"/><text x="55" y="68" text-anchor="middle">IDLE</text>
+          <rect x="190" y="26" width="140" height="74" rx="8" class="actbox"/>
+          <text x="260" y="54" text-anchor="middle">RUNNING</text>
+          <text x="260" y="78" text-anchor="middle" class="t-acc sm">UV LED on</text>
+          <line x1="100" y1="63" x2="186" y2="63" class="flow" marker-end="url(#mM)"/>
+          <text x="143" y="55" text-anchor="middle" class="sm">START</text>
+          <text x="10" y="122" class="mut sm">dental: entry/exit of RUNNING</text>
+        </svg>
+      </div>
+      <div class="mmcard">
+        <b style="font-family:var(--display)">Mealy</b>
+        <p>The output depends on the state <i>and</i> the event. You write it on the arrow, after a slash: <code>event / output</code>. It happens once, at the transition.</p>
+        <svg viewBox="0 0 340 130" role="img" aria-label="Mealy: a self-loop on IDLE labelled PLUS slash set_s plus 10, show set_s.">
+          <defs><marker id="mE" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="ah"/></marker></defs>
+          <rect x="40" y="56" width="90" height="46" rx="8" class="box"/><text x="85" y="84" text-anchor="middle">IDLE</text>
+          <path d="M 110 56 C 130 10, 60 10, 70 52" class="flow" marker-end="url(#mE)"/>
+          <text x="150" y="30" class="sm">PLUS</text>
+          <text x="150" y="48" class="t-acc sm">/ set_s + 10, show set_s</text>
+          <text x="10" y="122" class="mut sm">dental: the PLUS and MINUS cells</text>
+        </svg>
+      </div>
+    </div>
+    <p class="note">Both examples come from your curing light: the UV LED was switched by the entry and exit of RUNNING, and the display was updated in the PLUS / MINUS cells. Which kind your monitor table is, is a question for later.</p>
+  </section>
+
+  <section class="done">
+    <span class="eyebrow">Done when (Verified result)</span>
+    <ul>
+      <li><code>docs/fsm.md</code> has the full table: 6 states × 10 events = 60 cells, none empty, every action from the fixed list.</li>
+      <li>The LED table has all 6 states × 4 LEDs.</li>
+      <li>The edge cases are written down: ACK in <code>NORMAL</code>, MODE_SHORT in <code>ALARM</code>, LEVEL_CHANGED in <code>SLEEP</code>, CHORD in every state, the deep-sleep wake press being consumed.</li>
+      <li><code>monitor_fsm.h</code> (inputs = events, output = <code>fsm_actions_t</code>) and <code>indicator.h</code> (<code>indicator_update(state, now_ms, load, overlay)</code> → four LED levels) exist, compile on the host with an empty <code>.c</code>, and contain no <code>esp_</code> or FreeRTOS types.</li>
+    </ul>
+  </section>
+
+  <section class="turn">
+    <span class="eyebrow">Your turn</span>
+    <h2>Edge cases to think through</h2>
+    <p>Questions only. Your answers go into <code>docs/fsm.md</code>.</p>
+    <ol>
+      <li><b>ACK in NORMAL.</b> There is no alarm to acknowledge. What does the cell say? §6 lists button presses as black-box events. Does that change your cell?</li>
+      <li><b>MODE_SHORT in ALARM.</b> Does the operator's toggle leave an alarm? Find the sentence in the spec that decides it. If the press is ignored, what does the operator see?</li>
+      <li><b>LEVEL_CHANGED in SLEEP.</b> The sensors are asleep. Can this event still arrive, for example late from the queue? Think of the late <code>TICK_1S</code> in the curing light.</li>
+      <li><b>CHORD in every state.</b> Go down the CHORD_HANG and CHORD_CRASH columns, row by row. Is there a state where a test fault should not run? The chord start also sends an <code>ACK_PRESS</code>: follow that event through your ACK column too.</li>
+      <li><b>The wake press.</b> After a deep-sleep wake the press is consumed (ADR-004). The button may still be down when the decoder starts. Which events could that press still make? Who stops them: your table, or something before it?</li>
+      <li><b>The idle timer.</b> In which cells do you write <code>RESTART_IDLE_TIMER</code>? What should happen to the timer when the device leaves STANDBY?</li>
+      <li><b>Yellow in ALARM_ACK.</b> TASKS says "decide". What information would the indicator need to show a warning level while the alarm is acknowledged? Does <code>indicator_update()</code> get it?</li>
+    </ol>
+    <p class="note">The three T11 control questions are collected with the others after T18.</p>
+  </section>
+
+  <section>
+    <span class="eyebrow">Predict, then look</span>
+    <div class="predict-box">
+      <p><b>Green runs 100/1900 and red runs 100/100.</b> Both use the same <code>now_ms</code>, and both start at 0. In the 4 s window, how many times are both LEDs on at the same moment?</p>
+      <div class="choice" role="radiogroup" aria-label="your prediction">
+        <label><input type="radio" name="pred" value="0">0</label>
+        <label><input type="radio" name="pred" value="2">2</label>
+        <label><input type="radio" name="pred" value="4">4</label>
+        <label><input type="radio" name="pred" value="20">20</label>
+      </div>
+      <div class="row"><button class="btn" type="button" id="predSet">Set the timeline to this</button></div>
+      <div class="reveal" id="predOut" hidden></div>
+    </div>
+  </section>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const SVGNS = "http://www.w3.org/2000/svg";
+
+/*MODEL-START*/
+const STATES = ["NORMAL", "WARNING", "ALARM", "ALARM_ACK", "STANDBY", "SLEEP"];
+const EVENTS = ["LEVEL_CHANGED", "ACK_PRESS", "MODE_SHORT", "MODE_DOUBLE", "MODE_LONG", "CHORD_HANG", "CHORD_CRASH", "IDLE_TIMEOUT", "BOOT", "WAKE"];
+const ACTIONS = ["SET_RATE_ACTIVE", "SET_RATE_STANDBY", "LOG_EVENT", "DUMP_BLACKBOX", "ENTER_DEEP_SLEEP", "SIMULATE_HANG", "SIMULATE_CRASH", "RESTART_IDLE_TIMER"];
+const EXTRA = ["POWERON", "DEEPSLEEP", "PANIC", "INT_WDT", "TASK_WDT", "WDT", "BROWNOUT", "SW", "EXT", "UNKNOWN", "CPU_LOCKUP",
+  "ACK", "MODE", "GPIO4", "GPIO5", "EXT1", "BTN_ACK", "BTN_MODE", "MODE_PRESS", "IF", "ELSE", "OR", "AND", "NOT", "THEN", "LED", "RTC", "FSM"];
+const KNOWN = new Set([...STATES, ...EVENTS, ...ACTIONS, ...EXTRA]);
+/* form check only: never judges whether the answer is right */
+function checkCell(text) {
+  const t = (text || "").trim();
+  if (!t) return { status: "empty", unknown: [] };
+  const words = t.match(/\b[A-Z][A-Z0-9_]+\b/g) || [];
+  const unknown = [...new Set(words.filter(w => !KNOWN.has(w) && !/^ESP_RST_/.test(w)))];
+  const hasState = words.some(w => STATES.includes(w));
+  const ignored = /\bignored\b/i.test(t);
+  if (unknown.length) return { status: "unknown", unknown };
+  if (!hasState && !ignored) return { status: "nostate", unknown };
+  return { status: "ok", unknown };
+}
+
+const PAT = {
+  off: { name: "off" }, solid: { name: "solid on" },
+  p500: { name: "500/500 (1 Hz)", on: 500, period: 1000 },
+  p100_1900: { name: "100/1900 (0.5 Hz)", on: 100, period: 2000 },
+  p100_100: { name: "100/100 (5 Hz)", on: 100, period: 200 },
+};
+function patLevel(key, t) {
+  if (key === "solid") return 1;
+  const p = PAT[key];
+  if (!p || !p.period) return 0;
+  return (t % p.period) < p.on ? 1 : 0;
+}
+/* overlay owns some LEDs for some time; returns {y?, r?}; a missing key = state pattern shows */
+function overlayAt(key, t) {
+  const o = {};
+  if (key === "chord3") { if (t >= 1000) o.y = 1; }               /* hold began at t = -2000 */
+  else if (key === "chord6") { o.y = 1; if (t >= 1000) o.r = 1; }   /* hold began at t = -5000 */
+  else if (key === "flash4" || key === "flash6") {
+    const n = key === "flash4" ? 4 : 6;
+    if (t < n * 500) o.r = (t % 500) < 200 ? 1 : 0;
+    else if (t < n * 500 + 1000) o.r = 0;
+  }
+  return o;
+}
+
+/* the dental FSM from dental_polymerizer/docs/fsm.md */
+function dNew() { return { s: "IDLE", set: 20, rem: 0, disp: 20, led: false, blink: false }; }
+function dStep(d, ev) {
+  const old = d.s;
+  let text = "", ign = false;
+  const toIdle = why => { d.s = "IDLE"; d.disp = d.set; text = why + " → IDLE, show set_s"; };
+  if (d.s === "IDLE") {
+    if (ev === "PLUS") { d.set = Math.min(d.set + 10, 90); d.disp = d.set; text = "set_s = " + d.set + ", show it"; }
+    else if (ev === "MINUS") { d.set = Math.max(d.set - 10, 10); d.disp = d.set; text = "set_s = " + d.set + ", show it"; }
+    else if (ev === "START") { d.s = "RUNNING"; d.rem = d.set; d.disp = d.rem; text = "→ RUNNING, remaining_s = " + d.rem; }
+    else ign = true;
+  } else if (d.s === "RUNNING") {
+    if (ev === "START") toIdle("abort");
+    else if (ev === "TICK_1S") {
+      d.rem -= 1; d.disp = d.rem; text = "remaining_s = " + d.rem;
+      if (d.rem === 0) { d.s = "DONE"; text += ", reached 0 → DONE"; }
+    } else ign = true;
+  } else {
+    if (ev === "TICK_1S") ign = true;
+    else toIdle(ev);
+  }
+  /* entry/exit actions */
+  if (old !== d.s) {
+    if (old === "RUNNING") { d.led = false; text += " · exit RUNNING: LED off"; }
+    if (old === "DONE") { d.blink = false; text += " · exit DONE: blink off"; }
+    if (d.s === "RUNNING") { d.led = true; text += " · entry RUNNING: LED on"; }
+    if (d.s === "DONE") { d.disp = 0; d.blink = true; text += " · entry DONE: show 00, blink, start 1.5 s timeout"; }
+  }
+  if (ign) text = "ignored, state stays " + d.s;
+  return { from: old, text, ign };
+}
+
+function mdEsc(s) { return (s || "").trim().replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>"); }
+function toMarkdown(cells, leds) {
+  let m = "## Transition table (" + STATES.length * EVENTS.length + " cells)\n\n";
+  m += "| State × event | " + EVENTS.join(" | ") + " |\n|---|" + EVENTS.map(() => "---").join("|") + "|\n";
+  for (const s of STATES) m += "| **" + s + "** | " + EVENTS.map(e => mdEsc(cells[s + "|" + e]) || "?").join(" | ") + " |\n";
+  m += "\n## LED table\n\n| State | green | yellow | red | blue | note |\n|---|---|---|---|---|---|\n";
+  for (const s of STATES) {
+    const r = leds[s] || {};
+    m += "| **" + s + "** | " + ["g", "y", "r", "b"].map(k => mdEsc(r[k]) || "?").join(" | ") + " | " + mdEsc(r.note) + " |\n";
+  }
+  return m;
+}
+/*MODEL-END*/
+
+/* ---------- dental walker ---------- */
+let dent = dNew();
+const dLines = [];
+function dRender(hit) {
+  $("dState").textContent = dent.s; $("dSet").textContent = dent.set; $("dRem").textContent = dent.rem;
+  $("dDisp").textContent = String(dent.disp).padStart(2, "0") + (dent.blink ? " (blink)" : "");
+  $("dLed").textContent = dent.led ? "on" : "off";
+  document.querySelectorAll("#dTable tbody tr").forEach(tr => tr.classList.toggle("cur", tr.dataset.s === dent.s));
+  document.querySelectorAll("#dTable td.hit").forEach(td => td.classList.remove("hit"));
+  if (hit) { const td = document.querySelector('#dTable tr[data-s="' + hit.s + '"] td[data-e="' + hit.e + '"]'); if (td) td.classList.add("hit"); }
+  $("dLog").textContent = dLines.length ? dLines.slice(-30).join("\n") : "Press an event button.";
+  $("dLog").scrollTop = $("dLog").scrollHeight;
+}
+function dSend(ev) {
+  const r = dStep(dent, ev);
+  dLines.push(r.from + " × " + ev + ": " + r.text);
+  dRender({ s: r.from, e: ev });
+}
+document.querySelectorAll("[data-dev]").forEach(b => b.addEventListener("click", () => {
+  const ev = b.dataset.dev;
+  if (ev === "TICK10") { for (let i = 0; i < 10; i++) dSend("TICK_1S"); } else dSend(ev);
+}));
+$("dReset").addEventListener("click", () => { dent = dNew(); dLines.length = 0; dRender(null); });
+dRender(null);
+
+/* ---------- worksheet ---------- */
+const KEY = "t11-fsm-sheet-v1";
+let sheet = { cells: {}, leds: {} };
+try { const raw = localStorage.getItem(KEY); if (raw) { const o = JSON.parse(raw); if (o && o.cells && o.leds) sheet = o; } } catch (e) { /* storage blocked: work without it */ }
+function save() { try { localStorage.setItem(KEY, JSON.stringify(sheet)); } catch (e) { /* ignore */ } }
+const LED_OPTS = [["", "?"], ["off", "off"], ["solid", "solid on"], ["500/500", "500/500"], ["100/1900", "100/1900"], ["100/100", "100/100"], ["PWM = load", "PWM = load"], ["other (see note)", "other (see note)"]];
+
+function buildSheet() {
+  const t = $("sheet");
+  let h = "<thead><tr><th>state × event</th>" + EVENTS.map(e => "<th>" + e + "</th>").join("") + "</tr></thead><tbody>";
+  for (const s of STATES) {
+    h += "<tr><th scope=\"row\">" + s + "</th>";
+    for (const e of EVENTS) h += '<td><textarea id="c_' + s + "_" + e + '" data-k="' + s + "|" + e + '" aria-label="' + s + " × " + e + '" placeholder="?" spellcheck="false"></textarea></td>';
+    h += "</tr>";
+  }
+  t.innerHTML = h + "</tbody>";
+  t.querySelectorAll("textarea").forEach(ta => {
+    ta.value = sheet.cells[ta.dataset.k] || "";
+    ta.addEventListener("input", () => { sheet.cells[ta.dataset.k] = ta.value; save(); check(); });
+  });
+  const l = $("ledsheet");
+  let g = "<thead><tr><th>state</th><th>green</th><th>yellow</th><th>red</th><th>blue</th><th>note</th><th></th></tr></thead><tbody>";
+  for (const s of STATES) {
+    g += "<tr><th scope=\"row\">" + s + "</th>";
+    for (const k of ["g", "y", "r", "b"]) {
+      g += '<td><select id="l_' + s + "_" + k + '" data-s="' + s + '" data-l="' + k + '" aria-label="' + s + " " + k + '">' +
+        LED_OPTS.map(o => '<option value="' + o[0] + '">' + o[1] + "</option>").join("") + "</select></td>";
+    }
+    g += '<td><input type="text" id="l_' + s + '_note" data-s="' + s + '" data-l="note" aria-label="' + s + ' note"></td>';
+    g += '<td><button class="btn" type="button" data-prev="' + s + '">Preview</button></td></tr>';
+  }
+  l.innerHTML = g + "</tbody>";
+  l.querySelectorAll("select, input").forEach(el => {
+    const r = sheet.leds[el.dataset.s] || {};
+    el.value = r[el.dataset.l] || "";
+    el.addEventListener(el.tagName === "SELECT" ? "change" : "input", () => {
+      (sheet.leds[el.dataset.s] = sheet.leds[el.dataset.s] || {})[el.dataset.l] = el.value; save(); check();
+    });
+  });
+  l.querySelectorAll("[data-prev]").forEach(b => b.addEventListener("click", () => previewRow(b.dataset.prev)));
+}
+function check() {
+  let fill = 0, ok = 0, warn = 0; const issues = [];
+  document.querySelectorAll("#sheet textarea").forEach(ta => {
+    const r = checkCell(ta.value);
+    ta.classList.toggle("ok", r.status === "ok");
+    ta.classList.toggle("warn", r.status === "unknown" || r.status === "nostate");
+    if (r.status !== "empty") fill++;
+    if (r.status === "ok") ok++;
+    if (r.status === "unknown") { warn++; issues.push(ta.dataset.k.replace("|", " × ") + ": not on any list: " + r.unknown.join(", ")); }
+    if (r.status === "nostate") { warn++; issues.push(ta.dataset.k.replace("|", " × ") + ": no next state and no \"ignored\""); }
+  });
+  let led = 0;
+  for (const s of STATES) for (const k of ["g", "y", "r", "b"]) if ((sheet.leds[s] || {})[k]) led++;
+  $("mFill").textContent = fill; $("mOk").textContent = ok; $("mWarn").textContent = warn; $("mLed").textContent = led;
+  $("issues").textContent = issues.slice(0, 8).join("\n") + (issues.length > 8 ? "\n… " + (issues.length - 8) + " more" : "");
+  $("issues").style.whiteSpace = "pre-wrap";
+}
+$("mkMd").addEventListener("click", () => { $("mdOut").value = toMarkdown(sheet.cells, sheet.leds); $("cpMsg").textContent = ""; });
+$("cpMd").addEventListener("click", () => {
+  if (!$("mdOut").value) $("mdOut").value = toMarkdown(sheet.cells, sheet.leds);
+  const txt = $("mdOut").value;
+  const fallback = () => { $("mdOut").focus(); $("mdOut").select(); $("cpMsg").textContent = "Copy is blocked here. The text is selected: press Ctrl+C."; };
+  try {
+    navigator.clipboard.writeText(txt).then(() => { $("cpMsg").textContent = "Copied."; }, fallback);
+  } catch (e) { fallback(); }
+});
+let clrArm = 0;
+$("clr").addEventListener("click", () => {
+  if (Date.now() - clrArm < 3000) {
+    sheet = { cells: {}, leds: {} }; save(); buildSheet(); check(); $("mdOut").value = "";
+    $("clr").textContent = "Clear my draft"; $("cpMsg").textContent = "Draft cleared."; clrArm = 0;
+  } else { clrArm = Date.now(); $("clr").textContent = "Click again to clear"; setTimeout(() => { $("clr").textContent = "Clear my draft"; }, 3000); }
+});
+buildSheet(); check();
+
+/* ---------- LED timeline ---------- */
+const W0 = 110, W1 = 860, TMAX = 4000, LANE_H = 58, TOP = 20;
+const xs = t => W0 + (W1 - W0) * t / TMAX;
+const LANES = [{ k: "g", name: "green", cls: "lane-g" }, { k: "y", name: "yellow", cls: "lane-y" }, { k: "r", name: "red", cls: "lane-r" }, { k: "b", name: "blue", cls: "lane-b" }];
+const sel = { g: $("pG"), y: $("pY"), r: $("pR") };
+for (const k of ["g", "y", "r"]) {
+  sel[k].innerHTML = Object.keys(PAT).map(p => '<option value="' + p + '">' + PAT[p].name + "</option>").join("");
+}
+sel.g.value = "p500"; sel.y.value = "off"; sel.r.value = "p100_100";
+const S = { t: 0, playing: false, last: 0 };
+function el(name, attrs, text) { const e = document.createElementNS(SVGNS, name); for (const a in attrs) e.setAttribute(a, attrs[a]); if (text != null) e.textContent = text; return e; }
+function laneOut(k, t) {
+  const ov = overlayAt($("pO").value, t);
+  const base = k === "b" ? (+$("pB").value) / 255 : patLevel(sel[k].value, t);
+  const own = k in ov;
+  return { base, out: own ? ov[k] : base, own };
+}
+let cursorEl = null;
+function drawWave() {
+  const svg = $("wave");
+  while (svg.firstChild) svg.removeChild(svg.firstChild);
+  for (let s = 0; s <= 4; s++) {
+    svg.appendChild(el("line", { x1: xs(s * 1000), y1: TOP - 6, x2: xs(s * 1000), y2: TOP + 4 * LANE_H, class: "grid" }));
+    svg.appendChild(el("text", { x: xs(s * 1000), y: TOP + 4 * LANE_H + 18, "text-anchor": "middle", class: "mut sm" }, s * 1000 + " ms"));
+  }
+  LANES.forEach((ln, i) => {
+    const yb = TOP + i * LANE_H + LANE_H - 12, yt = TOP + i * LANE_H + 10;
+    const yv = v => yb - (yb - yt) * v;
+    svg.appendChild(el("text", { x: 10, y: (yb + yt) / 2 + 4 }, ln.name));
+    /* overlay shading */
+    let start = -1;
+    for (let t = 0; t <= TMAX; t += 10) {
+      const own = t < TMAX && laneOut(ln.k, t).own;
+      if (own && start < 0) start = t;
+      if (!own && start >= 0) { svg.appendChild(el("rect", { x: xs(start), y: yt - 6, width: xs(t) - xs(start), height: yb - yt + 12, class: "ovshade" })); start = -1; }
+    }
+    if (ln.k === "b") {
+      const d = (+$("pB").value) / 255;
+      svg.appendChild(el("rect", { x: W0, y: yv(d), width: W1 - W0, height: yb - yv(d), class: "pwmfill" }));
+      svg.appendChild(el("polyline", { points: W0 + "," + yv(d) + " " + W1 + "," + yv(d), class: "wave " + ln.cls }));
+      svg.appendChild(el("line", { x1: W0, y1: yb, x2: W1, y2: yb, class: "grid" }));
+      return;
+    }
+    let ghost = "", out = "", pb = null, po = null;
+    for (let t = 0; t <= TMAX; t += 10) {
+      const r = laneOut(ln.k, Math.min(t, TMAX - 1));
+      const X = xs(t).toFixed(1);
+      if (pb !== null && r.base !== pb) ghost += X + "," + yv(pb) + " ";
+      ghost += X + "," + yv(r.base) + " "; pb = r.base;
+      if (po !== null && r.out !== po) out += X + "," + yv(po) + " ";
+      out += X + "," + yv(r.out) + " "; po = r.out;
+    }
+    svg.appendChild(el("polyline", { points: ghost, class: "ghost" }));
+    svg.appendChild(el("polyline", { points: out, class: "wave " + ln.cls }));
+  });
+  cursorEl = el("line", { x1: xs(S.t), y1: TOP - 8, x2: xs(S.t), y2: TOP + 4 * LANE_H, class: "cursor" });
+  svg.appendChild(cursorEl);
+  const f = sel.g.value, p = PAT[f];
+  $("formula").textContent = p.period ? "green on = (now_ms % " + p.period + ") < " + p.on : (f === "solid" ? "green on = always" : "green on = never");
+  const b = +$("pB").value; $("bVal").textContent = b + " / 255 = " + Math.round(b / 2.55) + " %";
+}
+function showAt(t) {
+  S.t = t;
+  if (cursorEl) { cursorEl.setAttribute("x1", xs(t)); cursorEl.setAttribute("x2", xs(t)); }
+  for (const ln of LANES) {
+    const v = laneOut(ln.k, Math.floor(t)).out;
+    const d = $("l" + ln.k.toUpperCase());
+    d.style.setProperty("--lv", v);
+    d.classList.toggle("lit", v > 0.5);
+  }
+  $("nowMs").textContent = "now_ms = " + Math.floor(t);
+  $("scrub").value = Math.floor(t);
+}
+function frame(ts) {
+  if (!S.playing) return;
+  const dt = S.last ? ts - S.last : 0; S.last = ts;
+  showAt((S.t + dt * (+$("pS").value)) % TMAX);
+  requestAnimationFrame(frame);
+}
+function setPlay(on) {
+  S.playing = on; S.last = 0;
+  $("play").setAttribute("aria-pressed", on ? "true" : "false");
+  $("play").textContent = on ? "Pause" : "Play";
+  if (on) requestAnimationFrame(frame);
+}
+$("play").addEventListener("click", () => setPlay(!S.playing));
+$("scrub").addEventListener("input", () => { setPlay(false); showAt(+$("scrub").value); });
+["pG", "pY", "pR", "pO"].forEach(id => $(id).addEventListener("change", () => { drawWave(); showAt(S.t); }));
+$("pB").addEventListener("input", () => { drawWave(); showAt(S.t); });
+const LED2PAT = { "off": "off", "solid": "solid", "500/500": "p500", "100/1900": "p100_1900", "100/100": "p100_100" };
+function previewRow(s) {
+  const r = sheet.leds[s] || {};
+  for (const k of ["g", "y", "r"]) sel[k].value = LED2PAT[r[k]] || "off";
+  $("pB").value = r.b === "PWM = load" ? 102 : (r.b === "solid" ? 255 : 0);
+  $("pO").value = "none";
+  drawWave(); showAt(0);
+  $("cpMsg").textContent = "Preview of " + s + " is in the timeline below" + (r.b === "PWM = load" ? " (blue at an example load of 40 %)." : ".");
+  $("wave").scrollIntoView({ behavior: "smooth", block: "center" });
+}
+drawWave(); showAt(0);
+let reduce = false;
+try { reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { /* ignore */ }
+if (!reduce) setPlay(true);
+
+/* ---------- prediction ---------- */
+document.querySelectorAll('input[name="pred"]').forEach(r => r.addEventListener("change", () => {
+  const out = $("predOut"); out.hidden = false;
+  out.textContent = (r.value === "2" ? "Right: 2. " : "You said " + r.value + ". The timeline says 2. ") +
+    "Green is on at 0–100 ms and 2000–2100 ms. Red is on in the first 100 ms of every 200 ms. 2000 is a multiple of 200, so both green flashes land on a red flash.";
+}));
+$("predSet").addEventListener("click", () => {
+  sel.g.value = "p100_1900"; sel.r.value = "p100_100"; sel.y.value = "off"; $("pO").value = "none";
+  drawWave(); showAt(0); $("wave").scrollIntoView({ behavior: "smooth", block: "center" });
+});
+</script>

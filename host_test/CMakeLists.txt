@@ -25,7 +25,9 @@ add_executable(host_test
     "${COMPONENTS_DIR}/bmp280_calc/bmp280_calc.c"
     "${COMPONENTS_DIR}/analysis/analysis.c"
     "${COMPONENTS_DIR}/analysis/threshold.c"
-    "${COMPONENTS_DIR}/button_decoder/button_decoder.c")
+    "${COMPONENTS_DIR}/button_decoder/button_decoder.c"
+    "${COMPONENTS_DIR}/monitor_fsm/monitor_fsm.c"
+    "${COMPONENTS_DIR}/indicator/indicator.c")
 
 # No fakes/ folder: the logic components include only standard C headers, so there is nothing
 # from ESP-IDF to fake. If one ever needs a fake, that is a sign it broke the ADR-006 rule.
@@ -33,7 +35,9 @@ target_include_directories(host_test PRIVATE
     "${UNITY_DIR}"
     "${COMPONENTS_DIR}/bmp280_calc/include"
     "${COMPONENTS_DIR}/analysis/include"
-    "${COMPONENTS_DIR}/button_decoder/include")
+    "${COMPONENTS_DIR}/button_decoder/include"
+    "${COMPONENTS_DIR}/monitor_fsm/include"
+    "${COMPONENTS_DIR}/indicator/include")
 
 # libm: analysis uses sqrtf (ESP-IDF links it automatically, plain gcc does not)
 target_link_libraries(host_test PRIVATE m)
