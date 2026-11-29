@@ -36,7 +36,7 @@ Keep **Current state** short and up to date. Add new entries at the top of **His
 - Prediction lat_us: (a) ≈ 7 ms → correct (FSM + apply + indicator ≈ 25 µs; the 7 ms is the debounce). All checkpoints by Claude on request.
 - Mutation runs: FSM (next != 0 trap, extra cell, missing bit) and indicator (red origin, no clear, no pause) all caught; found the missing UnitySetTestFile in the new FSM test file.
 - Bench: yellow/red dark while the log said WARNING/ALARM with led_err=0 → software ruled out → 3V3 jumper test → LEDs in backwards (learner fixed). First run had 1 ACK only; second batch gave 22.
-- User decision (b): camera items closed by eye + host tests. Log approved; committed + pushed.
+- User decision (b): camera items closed by eye + host tests. Log approved; committed + pushed 90fc8c4.
 
 ### 2026-11-29 — T11 (closed)
 - Recall skipped; user extended the deferral to start-of-task recall questions (memory updated).
