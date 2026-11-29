@@ -32,7 +32,7 @@ Keep **Current state** short and up to date. Add new entries at the top of **His
 
 ### 2026-11-29 — T10 (closed)
 - All checkpoints by Claude on request; learner confirmed the cp1 design (FIFO, chord gives ACK_PRESS). ISR 27-65 µs from flash → IRAM → 3.2 µs (debugging lesson: same cache cause as T07).
-- Bench: big 4-min run unclear; learner proposed retesting group by group → all items pass. Learner's holds run ~1.5-2× longer than counted. User decision A: ISR target amended. Log approved; committed + pushed.
+- Bench: big 4-min run unclear; learner proposed retesting group by group → all items pass. Learner's holds run ~1.5-2× longer than counted. User decision A: ISR target amended. Log approved; committed + pushed 554d67c.
 
 ### 2026-11-29 — T09 (closed)
 - All checkpoints written by Claude on request. Cp1 design: Rule B with strict > (learner's question A/B answered by Claude). Two wrong test expectations by Claude caught by the code (teachable: check the test first).
