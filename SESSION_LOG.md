@@ -34,7 +34,7 @@ Keep **Current state** short and up to date. Add new entries at the top of **His
 ### 2026-11-29 — T11 (closed)
 - Recall skipped; user extended the deferral to start-of-task recall questions (memory updated).
 - Prediction MODE_SHORT in ALARM: (b) stay, reason in the learner's words (in fsm.md). Checkpoints 2-6 written by Claude on request; learner confirmed decisions 1-4 and chose yellow off in ALARM_ACK.
-- Claude miscounted the diagram arrows (said 17, really 19 cells / 18 arrows) and corrected it. Log approved; committed + pushed.
+- Claude miscounted the diagram arrows (said 17, really 19 cells / 18 arrows) and corrected it. Log approved; committed + pushed 06e5fb2.
 
 ### 2026-11-29 — T10 (closed)
 - All checkpoints by Claude on request; learner confirmed the cp1 design (FIFO, chord gives ACK_PRESS). ISR 27-65 µs from flash → IRAM → 3.2 µs (debugging lesson: same cache cause as T07).
