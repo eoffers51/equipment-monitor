@@ -31,7 +31,7 @@ Keep **Current state** short and up to date. Add new entries at the top of **His
 
 ### 2026-11-29 — T09 (closed)
 - All checkpoints written by Claude on request. Cp1 design: Rule B with strict > (learner's question A/B answered by Claude). Two wrong test expectations by Claude caught by the code (teachable: check the test first).
-- Bench: taps 0 lines; shake NORMAL->WARNING->ALARM (200 ms after last first-above) ->WARNING (49 ms) ->NORMAL; finger 24.54↑/27.32↑/26.25↓/23.29↓. Learner's prediction: fall right, rise via WARNING. User decision A: TASKS.md T09 Verified amended. read_max 512 µs once: investigate next. Log approved; committed + pushed.
+- Bench: taps 0 lines; shake NORMAL->WARNING->ALARM (200 ms after last first-above) ->WARNING (49 ms) ->NORMAL; finger 24.54↑/27.32↑/26.25↓/23.29↓. Learner's prediction: fall right, rise via WARNING. User decision A: TASKS.md T09 Verified amended. read_max 512 µs once: investigate next. Log approved; committed + pushed ddc6d3f.
 
 ### 2026-11-29 — T08 (closed)
 - Cp3-5 written by Claude on request; bench passed (see docs/log.md T08). User decisions: 10 mg LED noise floor (TASKS.md amended), all CQs deferred to project end. Log entry approved; committed + pushed 1ac96ef.
