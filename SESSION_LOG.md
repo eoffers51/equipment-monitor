@@ -39,7 +39,7 @@ Keep **Current state** short and up to date. Add new entries at the top of **His
 - Learner's decisions: (a) keep IDF's TWDT init, no hal_wdt_init; names-only culprit; (b) fault list in hal_sys. All code by Claude on request.
 - Bench: INT pulled → culprit sampler ≈0.95 s, reboot loop until the wire was back; hang 997/995 ms culprit=control, 6 flashes; crash RESET 4, 4 flashes (counted from a temporary pin-change log at the user's request, then removed); 10.6-min soak 0 triggers, lost 0, heap flat; SW/RST/POWERON no flashes. clang-tidy 0 project findings.
 - Opening /dev/ttyACM0 reset the board once this session (POWERON), unlike T13. Explainer T14: https://claude.ai/artifact/46GBSEuGXrMVUEpHzNPCYu.
-- Log approved; committed + pushed (hash below).
+- Log approved; committed + pushed a0f333e.
 
 ### 2026-11-29 — T13 (closed)
 - All checkpoints by Claude on request (header/API, CRC + ring + 14 host tests + 3 mutations, hal_rtcmem, boot, hooks + dump). Recall skipped (deferred).
