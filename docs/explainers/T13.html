@@ -1,0 +1,452 @@
+<title>T13 Black Box</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: one reading column, same look as T06-T12; memory map -> what survives -> the struct -> ring + open() simulator -> CRC stepper -> data flow -> plan -> your turn */
+:root {
+  --bg: #f3f5f8; --panel: #ffffff; --fg: #18202b; --muted: #5a6676; --line: #d5dbe4;
+  --accent: #1f4fa8; --accent-soft: #e3ebf8; --hot: #b45a00; --hot-soft: #fbeedd; --ok: #1d7a46; --ok-soft: #e1f2e8;
+  --bus: #6b3fa0; --bus-soft: #efe6f8; --alarm: #b3261e; --alarm-soft: #fbe4e2;
+  --display: "Space Grotesk", "Segoe UI", sans-serif; --body: "IBM Plex Sans", "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0f141b; --panel: #171e28; --fg: #e3e8ef; --muted: #96a2b3; --line: #2b3646;
+  --accent: #7ea6ef; --accent-soft: #1c2a43; --hot: #f0a04b; --hot-soft: #3a2a17; --ok: #5cc98a; --ok-soft: #173326;
+  --bus: #b892ec; --bus-soft: #2c2140; --alarm: #ff8a80; --alarm-soft: #3d1e1c; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #0f141b; --panel: #171e28; --fg: #e3e8ef; --muted: #96a2b3; --line: #2b3646;
+  --accent: #7ea6ef; --accent-soft: #1c2a43; --hot: #f0a04b; --hot-soft: #3a2a17; --ok: #5cc98a; --ok-soft: #173326;
+  --bus: #b892ec; --bus-soft: #2c2140; --alarm: #ff8a80; --alarm-soft: #3d1e1c; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font: 16px/1.55 var(--body); }
+.wrap { max-width: 920px; margin: 0 auto; padding-block: 32px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 28px; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; }
+h1 { font-size: 2rem; } h2 { font-size: 1.35rem; } h3 { font-size: 1.05rem; }
+p { margin: 0; max-width: 68ch; }
+ul, ol { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 6px; }
+.eyebrow { font: 600 .75rem var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 22px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+code, .mono { font-family: var(--mono); font-size: .92em; }
+pre { margin: 0; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; overflow-x: auto; font: .82rem/1.5 var(--mono); }
+pre .c { color: var(--muted); } pre .h { color: var(--hot); font-weight: 600; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; font-variant-numeric: tabular-nums; width: 100%; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: .8rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+td code { white-space: nowrap; }
+.note { color: var(--muted); font-size: .9rem; }
+.concepts { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.concept { border: 1px solid var(--line); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.concept b { font-family: var(--display); font-size: 1.02rem; }
+.done ul { padding-left: 1.6em; }
+.done li { list-style: none; position: relative; }
+.done li::before { content: ""; position: absolute; left: -1.5em; top: .3em; width: .9em; height: .9em; border: 2px solid var(--accent); border-radius: 3px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.btn { font: 500 .85rem var(--mono); border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 6px; padding: 6px 10px; cursor: pointer; }
+.btn.ev { border-color: var(--accent); color: var(--accent); }
+.btn.rs { border-color: var(--ok); color: var(--ok); }
+.btn.bad { border-color: var(--alarm); color: var(--alarm); }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--hot); outline-offset: 2px; }
+label { font-size: .92rem; display: inline-flex; gap: 6px; align-items: center; }
+.yes { color: var(--ok); font-weight: 600; } .no { color: var(--alarm); font-weight: 600; } .q { color: var(--hot); font-weight: 600; }
+/* memory map */
+.mmap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+.region { border: 2px solid var(--line); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.region.rtc { border-color: var(--bus); background: var(--bus-soft); }
+.region b { font-family: var(--display); }
+.seg { font: .8rem/1.4 var(--mono); border: 1px dashed var(--muted); border-radius: 5px; padding: 5px 8px; }
+.seg.us { border: 2px solid var(--hot); background: var(--hot-soft); }
+@media (max-width: 560px) { .mmap { grid-template-columns: 1fr; } }
+/* struct bytes */
+.bytes { display: flex; flex-wrap: wrap; gap: 3px; font: .7rem var(--mono); }
+.fld { border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; display: flex; flex-direction: column; align-items: center; min-width: 0; }
+.fld .n { color: var(--muted); }
+.fld.hd { background: var(--accent-soft); border-color: var(--accent); }
+.fld.rc { background: var(--bg); }
+.fld.cr { background: var(--ok-soft); border-color: var(--ok); }
+/* ring */
+.ring { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 3px; }
+.slot { aspect-ratio: 1; max-width: 100%; border-radius: 3px; border: 1px solid var(--line); background: var(--bg); position: relative; font: .55rem var(--mono); display: flex; align-items: center; justify-content: center; color: var(--muted); overflow: hidden; }
+.slot.used { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.slot.reset { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); font-weight: 600; }
+.slot.head { outline: 2px solid var(--hot); outline-offset: 1px; }
+.slot.junk { background: var(--alarm-soft); border-color: var(--alarm); color: var(--alarm); }
+.statusbar { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.stat > span { font: 600 .68rem var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.stat b { font: 600 1.02rem var(--mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.chk { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: .82rem var(--mono); display: flex; flex-direction: column; gap: 2px; }
+.chk.pass { border-color: var(--ok); background: var(--ok-soft); }
+.chk.fail { border-color: var(--alarm); background: var(--alarm-soft); }
+.chk.skip { opacity: .5; }
+.logbox { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: .78rem/1.6 var(--mono); min-height: 5em; max-height: 14em; overflow: auto; white-space: pre-wrap; }
+.predict { border: 2px solid var(--hot); background: var(--hot-soft); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+/* crc */
+.reg { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 2px; font: .78rem var(--mono); }
+.reg div { border: 1px solid var(--line); border-radius: 3px; text-align: center; padding: 3px 0; }
+.reg div.one { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.reg div.out { outline: 2px solid var(--hot); outline-offset: -2px; }
+.formula { font-family: var(--mono); font-size: .84rem; border-left: 3px solid var(--accent); padding: 6px 12px; display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; }
+input[type="text"] { font: .9rem var(--mono); border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 6px; padding: 5px 8px; width: 9em; }
+svg { display: block; max-width: 100%; height: auto; }
+svg text { fill: var(--fg); font-family: var(--mono); font-size: 13px; }
+svg .mut { fill: var(--muted); } svg .sm { font-size: 11px; }
+svg .box { fill: var(--panel); stroke: var(--fg); stroke-width: 1.4; }
+svg .bbox { fill: var(--bus-soft); stroke: var(--bus); stroke-width: 2; }
+svg .flow { stroke: var(--fg); stroke-width: 1.4; fill: none; }
+svg .ah { fill: var(--fg); }
+.turn { border: 2px dashed var(--accent); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<div class="wrap">
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="eyebrow">Equipment Health Monitor · Phase 6 · T13</span>
+  <h1>Black box in RTC RAM</h1>
+  <p>The last 64 events live in a small piece of memory that <b>nobody clears</b>: not the bootloader, not a crash, not deep sleep. Only a power loss wipes it, and then it is full of random bits. This page shows where that memory is, how the log is laid out, and how <code>blackbox_open()</code> decides "keep" or "start fresh".</p>
+</header>
+
+<section>
+  <h2>Three new ideas</h2>
+  <div class="concepts">
+    <div class="concept"><b>noinit memory</b><span>A variable that the startup code does not zero and does not load. After a reset it still holds what the old firmware wrote; after power-up it holds noise.</span></div>
+    <div class="concept"><b>Ring buffer</b><span>64 fixed slots and a <code>head</code> index. Slot 65 overwrites slot 1, so the newest 64 are always kept and no memory is ever allocated.</span></div>
+    <div class="concept"><b>CRC-16</b><span>A 16-bit fingerprint of all bytes. Change any one byte and the fingerprint changes, so a stored CRC that doesn't match means "don't trust this".</span></div>
+  </div>
+</section>
+
+<section class="done">
+  <h2>Done when</h2>
+  <ul>
+    <li>Host tests: at least 6 pass (wrap at 70 adds, zeroed memory, one flipped byte, <code>head = 200</code>, sleep counter kept).</li>
+    <li>(a) After <code>esp_restart()</code> (hold MODE &gt; 2 s) the dump shows the old entries <b>plus</b> a new <code>RESET 3 (SW)</code>; never more than 64. <span class="note">(amended: RST loses the log on this board)</span></li>
+    <li>(b) After 10 s without USB, and after an RST press: exactly one entry, <code>RESET 1</code>; the boot log says <code>FRESH (magic)</code> or <code>FRESH (crc)</code>.</li>
+    <li>(c) A temporary line that flips one byte gives <code>FRESH (crc)</code>; without it, <code>RESTORED</code>.</li>
+    <li><code>sizeof</code> of the RTC struct is logged and is at most 600 bytes.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>1. Where the bytes live</h2>
+  <p>The ESP32-S3 has normal SRAM (DRAM) and two small RTC memories that sit in the always-on power domain. <code>RTC_NOINIT_ATTR</code> puts a variable into the <code>.rtc_noinit</code> section, which the linker marks <code>NOLOAD</code>: there is nothing in the flash image for it and the startup code skips it.</p>
+  <div class="mmap">
+    <div class="region">
+      <b>DRAM (main SRAM)</b>
+      <div class="seg"><code>.data</code>: copied from flash at every boot</div>
+      <div class="seg"><code>.bss</code>: set to 0 at every boot (your <code>static int x;</code>)</div>
+      <div class="seg"><code>.noinit</code>: <code>__NOINIT_ATTR</code>, not touched, but lost in deep sleep (DRAM powers off)</div>
+    </div>
+    <div class="region rtc">
+      <b>RTC slow memory, 8 KB at 0x5000_0000</b>
+      <div class="seg"><code>.rtc.data</code> / <code>.rtc.bss</code>: initialised on a power-on boot</div>
+      <div class="seg us"><code>.rtc_noinit</code>: <code>RTC_NOINIT_ATTR</code>, never touched, powered in deep sleep. <b>The black box goes here.</b></div>
+    </div>
+  </div>
+  <p class="note">Source: <code>esp_attr.h:104</code> and <code>esp_system/ld/esp32s3/sections.ld.in:97-105</code> in your v6.1.1 tree. <code>RTC_NOINIT_ATTR</code> is only allowed inside <code>board_hal</code> (ADR-006), so the logic gets a plain pointer.</p>
+
+  <h3>What survives what</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Event</th><th>reset reason</th><th><code>.bss</code></th><th><code>.rtc_noinit</code></th></tr></thead>
+    <tbody>
+      <tr><td><code>esp_restart()</code></td><td>3 SW</td><td class="no">zeroed</td><td class="yes">kept</td></tr>
+      <tr><td>Crash (panic)</td><td>4 PANIC</td><td class="no">zeroed</td><td class="yes">kept</td></tr>
+      <tr><td>Task watchdog (T14)</td><td>6 TASK_WDT</td><td class="no">zeroed</td><td class="yes">kept</td></tr>
+      <tr><td>Wake from deep sleep (T16)</td><td>8 DEEPSLEEP</td><td class="no">zeroed</td><td class="yes">kept</td></tr>
+      <tr><td>RST button / EN pulled low (measured: 1 ms to 2 s)</td><td>1 POWERON</td><td class="no">zeroed</td><td class="no">lost (found 0xEEFD4CFE ± a few bits)</td></tr>
+      <tr><td>USB unplugged 10 s</td><td>1 POWERON</td><td class="no">zeroed</td><td class="no">random bits</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <h2>2. The struct in RTC RAM</h2>
+  <p>ADR-002 fixes the record: <code>uint32_t t_ms</code>, <code>uint8_t type</code>, <code>uint8_t arg</code>, <code>uint16_t aux</code> = 8 bytes. The header fields are fixed too (magic, boot counter, ring indices, sleep-cycle counter); their sizes are your checkpoint 1 choice. Below is <b>one example</b> layout, the one the simulator uses.</p>
+  <div class="bytes" id="layout"></div>
+  <div class="formula">
+    <span>size = header + 64 × 8 + CRC = 16 + 512 + 2 = 530 bytes (+ 2 bytes padding to a 4-byte multiple = 532)</span>
+    <span>limit from the task: ≤ 600 bytes, of 8192 in RTC slow memory</span>
+  </div>
+  <p class="note">The CRC is the last field and covers every byte before it. A design question for you: why must it be computed over the bytes <i>before</i> it, and never include itself?</p>
+</section>
+
+<section>
+  <h2>3. Simulator: ring buffer and <code>blackbox_open()</code></h2>
+  <p>Each cell is one record slot. Green = a <code>RESET</code> record, blue = another event, orange outline = the slot the next add will write. Every add recomputes the CRC (ADR-002), so the struct is consistent after each add.</p>
+  <div class="row">
+    <button class="btn ev" id="b-add1">Add event</button>
+    <button class="btn ev" id="b-add10">Add 10 events</button>
+    <button class="btn rs" id="b-sw">esp_restart()</button>
+    <button class="btn rs" id="b-panic">Crash</button>
+    <button class="btn bad" id="b-flip">Flip one byte, reboot</button>
+    <button class="btn bad" id="b-head">head = 200, reboot</button>
+    <label><input type="checkbox" id="fixcrc"> also fix the CRC</label>
+  </div>
+  <div class="predict">
+    <b>Predict first:</b>
+    <p>You unplug USB for 10 s. RTC RAM fills with random bits. Which check in <code>blackbox_open()</code> fails first: magic, CRC or index? Decide, then press the button.</p>
+    <div class="row"><button class="btn bad" id="b-power">Power loss 10 s, power on</button></div>
+  </div>
+  <div class="ring" id="ring" aria-label="64 record slots"></div>
+  <div class="statusbar">
+    <div class="stat"><span>magic</span><b id="s-magic">-</b></div>
+    <div class="stat"><span>boot</span><b id="s-boot">-</b></div>
+    <div class="stat"><span>head</span><b id="s-head">-</b></div>
+    <div class="stat"><span>count</span><b id="s-count">-</b></div>
+    <div class="stat"><span>stored CRC</span><b id="s-crc">-</b></div>
+    <div class="stat"><span>CRC of bytes</span><b id="s-calc">-</b></div>
+  </div>
+  <h3>Last <code>blackbox_open()</code></h3>
+  <div class="checks">
+    <div class="chk" id="c-magic"><b>1. magic</b><span id="c-magic-t">-</span></div>
+    <div class="chk" id="c-crc"><b>2. CRC</b><span id="c-crc-t">-</span></div>
+    <div class="chk" id="c-idx"><b>3. indices</b><span id="c-idx-t">-</span></div>
+  </div>
+  <p class="note">This order (magic, then CRC, then indices) is one choice. With "also fix the CRC" off, <code>head = 200</code> is caught by the CRC, not by the index check. Your host test for <code>head = 200</code> expects reason <code>index</code>, so think about what that test has to do to the buffer.</p>
+  <h3>Boot log and dump</h3>
+  <div class="logbox" id="log"></div>
+  <div class="row"><button class="btn" id="b-dump">MODE double press: dump</button><button class="btn" id="b-clear">Clear log</button></div>
+</section>
+
+<section>
+  <h2>4. CRC-16, one bit at a time</h2>
+  <p>You write the CRC by hand (no <code>esp_rom_crc</code>, so it compiles on the PC). The variant is CRC-16/CCITT-FALSE: polynomial <code>0x1021</code>, start value <code>0xFFFF</code>. Per byte: XOR it into the top 8 bits of the register, then 8 times: shift left by one; if the bit that fell out was 1, XOR with <code>0x1021</code>.</p>
+  <div class="row">
+    <label>Byte (hex) <input type="text" id="crc-byte" value="31" maxlength="2"></label>
+    <label>Register start <input type="text" id="crc-start" value="FFFF" maxlength="4"></label>
+    <button class="btn ev" id="crc-load">Load</button>
+    <button class="btn ev" id="crc-step">Step one bit</button>
+  </div>
+  <div class="reg" id="crc-reg"></div>
+  <div class="formula" id="crc-trace"></div>
+  <p class="note">Check value for your host test: the 9 ASCII bytes <code>"123456789"</code> give <b>0x29B1</b> with this variant. If your function gives that, the loop is right. (<code>0x31</code> is the ASCII code of <code>'1'</code>, so the stepper above is the first byte of that string.)</p>
+</section>
+
+<section>
+  <h2>5. Who writes, who reads</h2>
+  <svg viewBox="0 0 860 250" role="img" aria-label="Data flow into the black box">
+    <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="ah"/></marker></defs>
+    <rect class="box" x="10" y="20" width="200" height="56" rx="6"/><text x="22" y="44">app_main (boot)</text><text class="mut sm" x="22" y="64">open + RESET(reason)</text>
+    <rect class="box" x="10" y="100" width="200" height="56" rx="6"/><text x="22" y="124">control task</text><text class="mut sm" x="22" y="144">apply(): LOG_EVENT, buttons</text>
+    <rect class="box" x="10" y="180" width="200" height="56" rx="6"/><text x="22" y="204">sampler (core 1)</text><text class="mut sm" x="22" y="224">I2C fault counts in report</text>
+    <rect class="bbox" x="330" y="80" width="200" height="96" rx="8"/><text x="345" y="110">blackbox</text><text class="mut sm" x="345" y="132">plain C, works on a</text><text class="mut sm" x="345" y="148">uint8_t buf[] it is given</text>
+    <rect class="box" x="650" y="20" width="200" height="56" rx="6"/><text x="662" y="44">hal_rtcmem</text><text class="mut sm" x="662" y="64">RTC_NOINIT_ATTR buffer</text>
+    <rect class="box" x="650" y="180" width="200" height="56" rx="6"/><text x="662" y="204">dump: print_fn</text><text class="mut sm" x="662" y="224">printf in main/, on MODE x2</text>
+    <path class="flow" d="M210,48 L330,100" marker-end="url(#ar)"/>
+    <path class="flow" d="M210,128 L330,128" marker-end="url(#ar)"/>
+    <path class="flow" d="M210,208 C260,208 220,140 330,150" marker-end="url(#ar)" stroke-dasharray="5 4"/>
+    <path class="flow" d="M650,48 L530,100" marker-end="url(#ar)"/>
+    <path class="flow" d="M530,150 L650,200" marker-end="url(#ar)"/>
+  </svg>
+  <p class="note">Dashed: the sampler must not call <code>blackbox_add</code> itself (it is on the other core, and the black box has no lock). Its fault counts already travel to core 0; deciding where a "counter crossing" becomes an event is part of checkpoint 5. The watchdog culprit (T14) gets its own tiny RTC struct for the same reason.</p>
+</section>
+
+<section>
+  <h2>6. Plan: checkpoints</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>#</th><th>Do</th><th>You should see</th><th>Likely failure</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td><code>blackbox.h</code>: record + header structs, event types, open result + reason, API</td><td>Header compiles on host; <code>sizeof</code> ≤ 600</td><td>Hidden padding makes the size differ from your sum</td></tr>
+      <tr><td>2</td><td>CRC-16 + <code>open/add/count/get</code>, host tests first</td><td>≥ 6 tests pass, CRC of "123456789" = 0x29B1</td><td>Wrap-around off by one; CRC computed over itself</td></tr>
+      <tr><td>3</td><td><code>hal_rtcmem</code> in board_hal: the RTC buffer (+ culprit struct for T14)</td><td>Builds; address in the 0x5000_xxxx range</td><td>Using <code>RTC_NOINIT_ATTR</code> outside board_hal</td></tr>
+      <tr><td>4</td><td>Boot: open, log <code>RESTORED</code>/<code>FRESH (reason)</code> + size, add <code>RESET</code></td><td>First flash: <code>FRESH</code>; <code>esp_restart</code>: <code>RESTORED</code></td><td>Opening after the first add</td></tr>
+      <tr><td>5</td><td>Control-task hooks + dump on <code>MODE_DOUBLE</code></td><td>Dump lists your presses and state changes, oldest first</td><td>Printing inside <code>apply()</code> before the LEDs (lat_us)</td></tr>
+      <tr><td>6</td><td>Bench (a), (b), (c)</td><td>The Verified result above</td><td>Port open resets the board: capture after placing it</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="turn">
+  <h2>Your turn (control questions, for the end of the project)</h2>
+  <ul>
+    <li>CQ1: In the simulator, what did "power loss" do to the magic field? How likely is random noise to match a 32-bit magic, and what else could make the magic match while the rest is wrong?</li>
+    <li>CQ2 (amended): <code>esp_restart()</code> keeps the log, the RST button loses it even after a 1 ms pulse. Look at the table in section 1: which resets keep the chip's power on, and which one switches it off?</li>
+    <li>CQ3: <code>add()</code> stores the record, then the CRC. Which check fails if the chip stops between the two stores, and what does §6 say a corrupted log must do?</li>
+  </ul>
+</section>
+
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var MAGIC = 0x424C4B31; /* "BLK1", example value */
+  var N = 64, HDR = 16, SIZE = HDR + N * 8 + 2;
+  var TYPES = ["RESET", "STATE", "BUTTON", "LEVEL", "I2C_FAULT"];
+  var RESETS = { 1: "POWERON", 3: "SW", 4: "PANIC" };
+  var mem = new Uint8Array(SIZE + 2);
+  var now = 0;
+  var logEl = document.getElementById("log");
+
+  function crc16(bytes, len) {
+    var crc = 0xFFFF;
+    for (var i = 0; i < len; i++) {
+      crc ^= bytes[i] << 8;
+      for (var b = 0; b < 8; b++) {
+        crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) & 0xFFFF : (crc << 1) & 0xFFFF;
+      }
+    }
+    return crc;
+  }
+  function rd32(o) { return (mem[o] | (mem[o + 1] << 8) | (mem[o + 2] << 16) | (mem[o + 3] << 24)) >>> 0; }
+  function wr32(o, v) { mem[o] = v & 255; mem[o + 1] = (v >>> 8) & 255; mem[o + 2] = (v >>> 16) & 255; mem[o + 3] = (v >>> 24) & 255; }
+  function rd16(o) { return mem[o] | (mem[o + 1] << 8); }
+  function wr16(o, v) { mem[o] = v & 255; mem[o + 1] = (v >> 8) & 255; }
+  /* header: magic u32 @0, boot u32 @4, head u16 @8, count u16 @10, sleep u32 @12 */
+  function crcOff() { return HDR + N * 8; }
+  function sealCrc() { wr16(crcOff(), crc16(mem, crcOff())); }
+  function rec(i) { var o = HDR + i * 8; return { t: rd32(o), type: mem[o + 4], arg: mem[o + 5], aux: rd16(o + 6) }; }
+  function add(type, arg, aux) {
+    var head = rd16(8), count = rd16(10), o = HDR + head * 8;
+    wr32(o, now); mem[o + 4] = type; mem[o + 5] = arg; wr16(o + 6, aux);
+    wr16(8, (head + 1) % N); wr16(10, Math.min(count + 1, N));
+    sealCrc();
+  }
+  function line(s) { logEl.textContent += s + "\n"; logEl.scrollTop = logEl.scrollHeight; }
+  function setChk(id, state, text) {
+    var el = document.getElementById(id); el.className = "chk " + state;
+    document.getElementById(id + "-t").textContent = text;
+  }
+  function open(reason) {
+    var why = null;
+    var m = rd32(0);
+    if (m !== MAGIC) { why = "magic"; setChk("c-magic", "fail", "0x" + hex(m, 8) + " ≠ 0x" + hex(MAGIC, 8)); }
+    else setChk("c-magic", "pass", "0x" + hex(m, 8) + " ok");
+    if (!why) {
+      var st = rd16(crcOff()), calc = crc16(mem, crcOff());
+      if (st !== calc) { why = "crc"; setChk("c-crc", "fail", "stored 0x" + hex(st, 4) + " ≠ 0x" + hex(calc, 4)); }
+      else setChk("c-crc", "pass", "0x" + hex(st, 4) + " matches");
+    } else setChk("c-crc", "skip", "not checked");
+    if (!why) {
+      var h = rd16(8), c = rd16(10);
+      if (h >= N || c > N) { why = "index"; setChk("c-idx", "fail", "head " + h + ", count " + c + " (max " + (N - 1) + " / " + N + ")"); }
+      else setChk("c-idx", "pass", "head " + h + ", count " + c);
+    } else setChk("c-idx", "skip", "not checked");
+    var boot;
+    if (why) {
+      for (var i = 0; i < mem.length; i++) mem[i] = 0;
+      wr32(0, MAGIC); boot = 1; wr32(4, boot);
+      line("I (boot) blackbox: FRESH (" + why + ") size=" + SIZE);
+    } else {
+      boot = rd32(4) + 1; wr32(4, boot);
+      line("I (boot) blackbox: RESTORED count=" + rd16(10) + " boot=" + boot + " size=" + SIZE);
+    }
+    now = 0;
+    add(0, reason, 0);
+    line("I (boot) blackbox: + RESET " + reason + " (" + RESETS[reason] + ")");
+    draw();
+  }
+  function hex(v, n) { return (v >>> 0).toString(16).toUpperCase().padStart(n, "0"); }
+  function draw() {
+    var ring = document.getElementById("ring"); ring.innerHTML = "";
+    var head = rd16(8), count = rd16(10), sane = head < N && count <= N;
+    for (var i = 0; i < N; i++) {
+      var d = document.createElement("div"); d.className = "slot";
+      var r = rec(i);
+      var used = sane && ((i - head + N) % N) >= N - count;
+      if (!sane) { d.className += " junk"; d.textContent = hex(mem[HDR + i * 8 + 4], 2); }
+      else if (used) { d.className += r.type === 0 ? " reset" : " used"; d.textContent = r.type === 0 ? "R" : (TYPES[r.type] || "?").charAt(0); }
+      if (sane && i === head) d.className += " head";
+      ring.appendChild(d);
+    }
+    var m = rd32(0);
+    document.getElementById("s-magic").textContent = "0x" + hex(m, 8);
+    document.getElementById("s-boot").textContent = rd32(4);
+    document.getElementById("s-head").textContent = head;
+    document.getElementById("s-count").textContent = count;
+    document.getElementById("s-crc").textContent = "0x" + hex(rd16(crcOff()), 4);
+    var calc = crc16(mem, crcOff());
+    var ce = document.getElementById("s-calc"); ce.textContent = "0x" + hex(calc, 4);
+    ce.className = calc === rd16(crcOff()) ? "yes" : "no";
+  }
+  function randomEvent() {
+    now += 50 + Math.floor(Math.random() * 3000);
+    var t = 1 + Math.floor(Math.random() * 3);
+    add(t, Math.floor(Math.random() * 6), Math.floor(Math.random() * 1000));
+  }
+  document.getElementById("b-add1").onclick = function () { randomEvent(); draw(); };
+  document.getElementById("b-add10").onclick = function () { for (var i = 0; i < 10; i++) randomEvent(); draw(); };
+  document.getElementById("b-sw").onclick = function () { line("--- esp_restart() ---"); open(3); };
+  document.getElementById("b-panic").onclick = function () { line("--- Guru Meditation, reboot ---"); open(4); };
+  document.getElementById("b-power").onclick = function () {
+    line("--- power off 10 s, power on ---");
+    for (var i = 0; i < mem.length; i++) mem[i] = Math.floor(Math.random() * 256);
+    draw(); open(1);
+  };
+  document.getElementById("b-flip").onclick = function () {
+    var o = HDR + Math.floor(Math.random() * N * 8);
+    mem[o] ^= 0x01;
+    line("--- test line: byte " + o + " ^= 0x01, then esp_restart() ---");
+    if (document.getElementById("fixcrc").checked) sealCrc();
+    open(3);
+  };
+  document.getElementById("b-head").onclick = function () {
+    wr16(8, 200);
+    line("--- head = 200, then esp_restart() ---");
+    if (document.getElementById("fixcrc").checked) sealCrc();
+    open(3);
+  };
+  document.getElementById("b-clear").onclick = function () { logEl.textContent = ""; };
+  document.getElementById("b-dump").onclick = function () {
+    var head = rd16(8), count = rd16(10);
+    var start = (head - count + N) % N, resets = 0, i, r;
+    for (i = 0; i < count; i++) if (rec((start + i) % N).type === 0) resets++;
+    var boot = rd32(4) - resets; /* entries older than the oldest RESET in the ring belong to this boot */
+    line("I (ctl) blackbox dump, " + count + " entries");
+    for (i = 0; i < count; i++) {
+      r = rec((start + i) % N);
+      if (r.type === 0) boot++;
+      line("#" + i + " boot=" + boot + " t=" + r.t + " " + (TYPES[r.type] || "?") + " " + r.arg + " " + r.aux + (r.type === 0 ? " (" + (RESETS[r.arg] || "?") + ")" : ""));
+    }
+  };
+
+  /* layout strip */
+  var lay = document.getElementById("layout");
+  [["magic", "u32", "hd"], ["boot", "u32", "hd"], ["head", "u16", "hd"], ["count", "u16", "hd"], ["sleep_cycles", "u32", "hd"],
+   ["rec[0]", "8 B", "rc"], ["rec[1]", "8 B", "rc"], ["…", "", "rc"], ["rec[63]", "8 B", "rc"], ["crc", "u16", "cr"]].forEach(function (f) {
+    var d = document.createElement("div"); d.className = "fld " + f[2];
+    d.innerHTML = "<span>" + f[0] + "</span><span class=\"n\">" + f[1] + "</span>"; lay.appendChild(d);
+  });
+
+  /* CRC stepper */
+  var reg = 0, bitsLeft = 0, byteVal = 0;
+  function drawReg(outBit) {
+    var el = document.getElementById("crc-reg"); el.innerHTML = "";
+    for (var b = 15; b >= 0; b--) {
+      var d = document.createElement("div"); var one = (reg >> b) & 1;
+      d.textContent = one; if (one) d.className = "one"; if (b === 15 && outBit) d.className += " out";
+      el.appendChild(d);
+    }
+  }
+  var traceEl = document.getElementById("crc-trace");
+  function tr(s) { var sp = document.createElement("span"); sp.textContent = s; traceEl.appendChild(sp); }
+  document.getElementById("crc-load").onclick = function () {
+    byteVal = parseInt(document.getElementById("crc-byte").value, 16) & 255 || 0;
+    var start = parseInt(document.getElementById("crc-start").value, 16); if (isNaN(start)) start = 0xFFFF;
+    traceEl.innerHTML = "";
+    reg = (start ^ (byteVal << 8)) & 0xFFFF; bitsLeft = 8;
+    tr("0x" + hex(start, 4) + " ^ (0x" + hex(byteVal, 2) + " << 8) = 0x" + hex(reg, 4));
+    drawReg(true);
+  };
+  document.getElementById("crc-step").onclick = function () {
+    if (bitsLeft === 0) { tr("byte done: register = 0x" + hex(reg, 4) + ". Load the next byte with this start value."); return; }
+    var top = (reg >> 15) & 1, before = reg;
+    reg = (reg << 1) & 0xFFFF;
+    if (top) reg ^= 0x1021;
+    bitsLeft--;
+    tr("bit " + (8 - bitsLeft) + ": top=" + top + "  0x" + hex(before, 4) + " << 1" + (top ? " ^ 0x1021" : "") + " = 0x" + hex(reg, 4));
+    drawReg(true);
+  };
+
+  /* start state: first flash, then a little history */
+  for (var i = 0; i < mem.length; i++) mem[i] = Math.floor(Math.random() * 256);
+  line("--- first flash ---");
+  open(1);
+  for (i = 0; i < 6; i++) randomEvent();
+  draw();
+  document.getElementById("crc-load").onclick();
+})();
+</script>

@@ -31,16 +31,20 @@ static const char *const RESET_NAMES[] = {
 /* Number of rows; the array size comes from the highest designated index + 1. */
 #define RESET_NAME_COUNT (sizeof(RESET_NAMES) / sizeof(RESET_NAMES[0]))
 
+const char *hal_sys_reset_reason_name(int code)
+{
+    /* Compare as unsigned: a negative or too-large value must never index the table. */
+    const size_t index = (size_t)code;
+    const char *name = (index < RESET_NAME_COUNT) ? RESET_NAMES[index] : NULL;
+    return (name != NULL) ? name : "UNKNOWN";
+}
+
 hal_reset_reason_t hal_sys_reset_reason(void)
 {
     const esp_reset_reason_t reason = esp_reset_reason();
-    /* Compare as unsigned: a negative or too-large value must never index the table. */
-    const size_t index = (size_t)reason;
-    const char *name = (index < RESET_NAME_COUNT) ? RESET_NAMES[index] : NULL;
-
     const hal_reset_reason_t result = {
         .code = (int)reason,
-        .name = (name != NULL) ? name : "UNKNOWN",
+        .name = hal_sys_reset_reason_name((int)reason),
     };
     return result;
 }

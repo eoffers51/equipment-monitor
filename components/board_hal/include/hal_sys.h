@@ -13,6 +13,10 @@ typedef struct {
     const char *name; /**< Short static name, never NULL ("UNKNOWN" if not recognised). */
 } hal_reset_reason_t;
 
+/** Short name of an esp_reset_reason_t code ("POWERON", "SW", ...; "UNKNOWN" if not recognised).
+ *  For codes read back from the black box, which stores only the number. */
+const char *hal_sys_reset_reason_name(int code);
+
 /** Return why the chip last started, as a code and a name. */
 hal_reset_reason_t hal_sys_reset_reason(void);
 

@@ -11,8 +11,10 @@
 # - esp_driver_i2c: driver/i2c_master.h for hal_i2c.c (the new i2c_master driver, constraint 3).
 # - esp_driver_gptimer: driver/gptimer.h for hal_tick.c (T10). esp_hw_support (esp_cpu.h) and esp_rom
 #   (esp_rom_sys.h) for its cycle-count timing.
+# - esp_common: esp_attr.h (RTC_NOINIT_ATTR) for hal_rtcmem.c (T13). A common requirement, listed
+#   only in this comment, like freertos below.
 # freertos (vTaskDelay in hal_time.c) is a common requirement of every component, so it is not listed.
-idf_component_register(SRCS "hal_sys.c" "hal_time.c" "hal_gpio.c" "hal_ledc.c" "hal_i2c.c" "hal_tick.c"
+idf_component_register(SRCS "hal_sys.c" "hal_time.c" "hal_gpio.c" "hal_ledc.c" "hal_i2c.c" "hal_tick.c" "hal_rtcmem.c"
                        INCLUDE_DIRS "include"
                        PRIV_REQUIRES esp_system esp_timer esp_driver_gpio esp_driver_ledc esp_driver_i2c
                                      esp_driver_gptimer esp_hw_support esp_rom)

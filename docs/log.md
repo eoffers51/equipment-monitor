@@ -464,3 +464,40 @@ Log stamp − t= is a constant 235 ms (log clock from boot, tick clock from sche
 ### Control questions
 
 Deferred to the end of the project (learner's decision, 2026-11-29).
+
+## T13 Black box in RTC RAM, dump on double press (2026-11-29)
+
+### Results
+
+blackbox: 532-byte store (header 16 + 64 × 8-byte records + CRC-16/CCITT-FALSE + pad), no hidden
+padding (`_Static_assert`), checks magic → CRC → index; RESTORED = boot + 1, FRESH = wiped.
+hal_rtcmem: 600-byte `RTC_NOINIT_ATTR` buffer at 0x50000034 + 52-byte culprit struct at 0x50000000
+(T14). The control task is the only writer after boot; I2C faults come via EVT_FAULT (1st, 10th,
+20th … error). Dump from a copy of the store, 2 lines per loop pass, header in a pass of its own.
+Host tests: 14 blackbox (CRC check value 0x29B1, ring wrap, noise, flipped byte, head = 200, sleep
+counter, parts = full dump), 121 total pass; mutations caught (CRC over itself, count 65, boot++ not sealed).
+Prediction for the power loss: CRC fails first → wrong, magic fails first (checked first, 1 in 2³²).
+Prediction for the RST press: tap keeps the log, a hold loses it → wrong, both lose it.
+
+| Item | Target | Measured | |
+|---|---|---|---|
+| sizeof RTC struct | ≤ 600 | 532 at 0x50000034 | ✅ |
+| (a) esp_restart (amended) | RESTORED + old entries + RESET 3 | `RESTORED count=15 boot=2`, #0–#14 boot 1, #15 `RESET 3 (SW)` | ✅ |
+| (a) count | ≤ 64 | 20 | ✅ |
+| (b) RST press (amended) | FRESH, only RESET 1 | `FRESH (magic)`, #0 `RESET 1 (POWERON)` | ✅ |
+| (b) USB 10 s | only RESET 1 | dump boot=1, nothing from before | ✅ |
+| (c) flipped byte 100 | FRESH (crc) | `FRESH (crc)` after esp_restart | ✅ |
+| (c) without it | RESTORED | `RESTORED count=5 boot=2` | ✅ |
+| lat_us | ≤ 20 000 µs | 7671–7729 (T12: ≤ 7062; +0.6 ms bitwise CRC at 160 MHz) | ✅ |
+| dump pass | press mid-dump ≤ 20 ms | 8 lines: 49 ms → 2 lines: 6.96 ms; 7 + 7 + 0.7 ≈ 15 ms | ✅ |
+| drops, led_err | 0 | 0 | ✅ |
+| control / sampler stack_free | | 996 / 1808 B | |
+
+RST finding: every RST press and every RTS EN-low pulse (1–500 ms) gave `FRESH (magic)`, with the
+magic found as 0xEEFD4CFE ± a few bits (16–19 of 32 bits off), not 0 and not a faded magic. EN low
+powers RTC memory down like a power loss. TASKS.md (a), (b) and CQ2 amended (decision A).
+Dump time: 16 lines in 87.6 ms on the 115200 baud UART (≈ 5.5 ms per line) → chunked dump.
+
+### Control questions
+
+Deferred to the end of the project (learner's decision, 2026-11-29).

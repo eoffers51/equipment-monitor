@@ -48,6 +48,22 @@ static monitor_fsm_t s_fsm;
 static indicator_t s_ind;
 static uint32_t s_led_err; /* LED GPIO / LEDC write failures */
 
+/* T13: the black box (opened at boot by app_main). This task is its only writer from
+ * control_task_start() on, so no lock is needed (ADR-002). */
+static blackbox_t *s_bb;
+/* A dump in progress (see dump_blackbox()). It prints from a COPY of the store taken when it starts:
+ * events added while it prints go to the real log and cannot shift the copy's indices. Static,
+ * 532 bytes, no malloc (§9). */
+static struct {
+    bool active;
+    uint16_t next;   /* next record index to print */
+    uint16_t passes; /* loop passes used so far */
+    int64_t t0_us;
+    int64_t max_part_us; /* longest single pass: what the loop really paid */
+    blackbox_store_t copy;
+    blackbox_t view; /* .store = &copy */
+} s_dump;
+
 /* §5: blue brightness proportional to the vibration level above the sensor's own noise.
  * The mapping stays here (T12): `indicator` only passes the duty through, and blanks it in SLEEP.
  * Both ends handled BEFORE the arithmetic: at or below the floor the subtraction would wrap around
@@ -136,6 +152,7 @@ static void feed_thresholds(const analysis_result_t *w)
     const threshold_level_t vib_from = s_vib.level;
     threshold_level_t to;
     if (threshold_feed(&s_vib, vib, dt_ms, &to)) {
+        blackbox_add(s_bb, BB_EV_LEVEL, 0U, (uint16_t)to, t); /* arg 0 = vibration, aux = new level */
         ESP_LOGI(TAG, "level vib %s->%s t=%" PRIu32 " value=%" PRId32 " mg", threshold_level_name(vib_from),
                  threshold_level_name(to), t, vib);
     }
@@ -144,6 +161,7 @@ static void feed_thresholds(const analysis_result_t *w)
     if (w->n_temp > 0U) {
         const threshold_level_t temp_from = s_temp.level;
         if (threshold_feed(&s_temp, w->temp_mean_centi, dt_ms, &to)) {
+            blackbox_add(s_bb, BB_EV_LEVEL, 1U, (uint16_t)to, t); /* arg 1 = temperature */
             ESP_LOGI(TAG, "level temp %s->%s t=%" PRIu32 " value=" CENTI_FMT " C", threshold_level_name(temp_from),
                      threshold_level_name(to), t, CENTI_ARGS(w->temp_mean_centi));
         }
@@ -222,7 +240,9 @@ static void apply(fsm_actions_t r, fsm_event_t ev, uint32_t t_ms)
         }
         switch ((fsm_action_t)bit) {
         case FSM_ACT_LOG_EVENT:
-            /* T13: blackbox_add(state change) goes here. */
+            /* A few RAM stores + the CRC over 528 bytes: microseconds, so it may sit inside the
+             * latency. Only the serial line waits until after the LEDs. */
+            blackbox_add(s_bb, BB_EV_STATE, (uint8_t)r.to, (uint16_t)r.from, t_ms);
             s_state_log = (state_log_t){.pending = true, .r = r, .ev = ev, .t_ms = t_ms};
             break;
         case FSM_ACT_SET_RATE_ACTIVE:
@@ -235,7 +255,17 @@ static void apply(fsm_actions_t r, fsm_event_t ev, uint32_t t_ms)
             s_idle_t0_ms = t_ms;
             break;
         case FSM_ACT_DUMP_BLACKBOX:
-            ESP_LOGI(TAG, "black-box dump: comes in T13");
+            if (s_bb == NULL || s_bb->store == NULL) {
+                ESP_LOGW(TAG, "black box: not available (open refused the buffer)");
+            } else if (!s_dump.active) { /* a double press during a dump does not restart it */
+                s_dump.copy = *s_bb->store;
+                s_dump.view.store = &s_dump.copy;
+                s_dump.next = 0U;
+                s_dump.passes = 0U;
+                s_dump.max_part_us = 0;
+                s_dump.t0_us = hal_time_now_us();
+                s_dump.active = true; /* the header line comes with the first part, after the LEDs */
+            }
             break;
         case FSM_ACT_SIMULATE_HANG:
             ESP_LOGW(TAG, "simulated hang: comes in T14 (ignored for now)");
@@ -336,7 +366,8 @@ static void handle_button(const app_btn_evt_t *b, uint32_t t_ms)
     const bool press = (type == BTN_ACK_PRESS || type == BTN_MODE_PRESS);
     const fsm_state_t before = monitor_fsm_state(&s_fsm);
 
-    /* T13: blackbox_add(button) goes here, for every event, also the ignored ones (docs/fsm.md). */
+    /* Every button event, also the ones the FSM ignores (docs/fsm.md): arg = btn_event_type_t. */
+    blackbox_add(s_bb, BB_EV_BUTTON, (uint8_t)type, 0U, t_ms);
     if (press) {
         indicator_note_press(&s_ind, t_ms); /* green restarts its ON phase: the visible reaction */
     }
@@ -355,6 +386,76 @@ static void handle_button(const app_btn_evt_t *b, uint32_t t_ms)
     } else {
         ESP_LOGI(TAG, "btn %s t=%" PRIu32, button_decoder_event_name(type), t_ms);
     }
+}
+
+/* What a record's arg means, in words, for the dump. Only the black box stores numbers. */
+static const char *record_detail(const bb_record_t *r)
+{
+    switch (r->type) {
+    case BB_EV_RESET:
+        return hal_sys_reset_reason_name(r->arg);
+    case BB_EV_STATE:
+        return monitor_fsm_state_name((fsm_state_t)r->arg);
+    case BB_EV_BUTTON:
+        return button_decoder_event_name((btn_event_type_t)r->arg);
+    case BB_EV_LEVEL:
+        return (r->arg == 0U) ? "vib" : "temp";
+    default:
+        return "";
+    }
+}
+
+/* blackbox_dump() calls this once per record, oldest first. Format from TASKS.md T13 step 4,
+ * plus the arg in words in brackets. */
+static void dump_line(void *ctx, uint16_t i, uint32_t boot, const bb_record_t *r)
+{
+    (void)ctx;
+    ESP_LOGI(TAG, "#%u boot=%" PRIu32 " t=%" PRIu32 " %s %u %u (%s)", (unsigned)i, boot, r->t_ms,
+             blackbox_type_name(r->type), (unsigned)r->arg, (unsigned)r->aux, record_detail(r));
+}
+
+/* MODE double press: up to APP_BB_DUMP_LINES_PER_PASS lines per loop pass, after the LEDs and the
+ * state line, so no press -> LED path waits for a whole dump. One line is ~5.5 ms on the UART console:
+ * 64 lines in one go (~350 ms) would nearly fill the 8-slot queue and freeze the LEDs; 2 lines (~12 ms)
+ * keep even a press that arrives mid-dump inside the §9 20 ms. The header line gets a pass of its own. */
+static void dump_blackbox(void)
+{
+    if (!s_dump.active) {
+        return;
+    }
+    const int64_t t0 = hal_time_now_us();
+    if (s_dump.passes == 0U) {
+        /* The header is a pass of its own: header + 2 lines measured 15.6 ms, which would break the
+         * 20 ms budget for a press that waits behind it (7 ms debounce + 15.6 ms). */
+        ESP_LOGI(TAG, "black box: %u entries, boot=%" PRIu32 ", sleep_cycles=%" PRIu32 ", oldest first",
+                 (unsigned)blackbox_count(&s_dump.view), blackbox_boot(&s_dump.view),
+                 blackbox_sleep_cycles(&s_dump.view));
+        s_dump.passes++;
+        const int64_t header_us = hal_time_now_us() - t0;
+        if (header_us > s_dump.max_part_us) {
+            s_dump.max_part_us = header_us;
+        }
+        return;
+    }
+    s_dump.next = blackbox_dump_part(&s_dump.view, s_dump.next, APP_BB_DUMP_LINES_PER_PASS, dump_line, NULL);
+    s_dump.passes++;
+    const int64_t part_us = hal_time_now_us() - t0;
+    if (part_us > s_dump.max_part_us) {
+        s_dump.max_part_us = part_us;
+    }
+    if (s_dump.next >= blackbox_count(&s_dump.view)) {
+        s_dump.active = false;
+        ESP_LOGI(TAG, "black box: end, %u passes, longest pass %" PRId64 " us, total %" PRId64 " us",
+                 (unsigned)s_dump.passes, s_dump.max_part_us, hal_time_now_us() - s_dump.t0_us);
+    }
+}
+
+static void handle_fault(const app_fault_evt_t *f, uint32_t t_ms)
+{
+    /* aux is 16 bits: a count above 65535 is stored as 65535 ("at least"). */
+    const uint16_t aux = (f->count > UINT16_MAX) ? UINT16_MAX : (uint16_t)f->count;
+    blackbox_add(s_bb, BB_EV_I2C_FAULT, (uint8_t)f->kind, aux, t_ms);
+    ESP_LOGW(TAG, "fault i2c count=%" PRIu32 " t=%" PRIu32, f->count, t_ms);
 }
 
 static void handle_window(const analysis_result_t *w, window_stats_t *ws, uint32_t t_ms)
@@ -406,10 +507,13 @@ static void control_task(void *arg)
         } else {
             if (got && evt.type == EVT_WINDOW) {
                 handle_window(&evt.window, &ws, t);
+            } else if (got && evt.type == EVT_FAULT) {
+                handle_fault(&evt.fault, t);
             }
             refresh_leds(t);
         }
         print_state_log();
+        dump_blackbox();
 
         if (ws.windows >= APP_CONTROL_LOG_EVERY_WINDOWS) {
             /* Counting windows, not reading a clock: 20 windows = 1000 samples = 1 s of MPU time. */
@@ -420,8 +524,9 @@ static void control_task(void *arg)
     }
 }
 
-bool control_task_start(void)
+bool control_task_start(blackbox_t *bb)
 {
+    s_bb = bb; /* before the task exists, so the task never sees NULL */
     s_evt_q = xQueueCreateStatic(APP_CONTROL_QUEUE_LEN, sizeof(app_evt_t), s_evt_storage, &s_evt_qbuf);
     /* Stack and TCB allocated once at boot, never in the loop (§9). */
     const BaseType_t created = xTaskCreatePinnedToCore(control_task, "control", APP_CONTROL_STACK_BYTES, NULL,

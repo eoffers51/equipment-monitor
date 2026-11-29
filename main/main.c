@@ -39,6 +39,9 @@
  * T12: the control task runs the device FSM (monitor_fsm, docs/fsm.md): window levels and button
  *      events in, actions out through apply(); `indicator` turns the state + time into the four LED
  *      levels every loop pass (10 ms). Logs `state A->B ev=...` and, per press, `lat_us` = contact -> LED.
+ * T13: at boot the black box (components/blackbox, 64 events in RTC_NOINIT memory from hal_rtcmem) is
+ *      opened and checked (magic, CRC, indices): `blackbox: RESTORED ...` or `blackbox: FRESH (<reason>)`.
+ *      Its first entry of every boot is RESET(reset reason), §6.
  */
 
 #include <inttypes.h>
@@ -52,6 +55,7 @@
 
 #include "app_config.h"
 #include "board_pins.h"
+#include "blackbox.h"
 #include "bmp280.h"
 #include "buttons.h"
 #include "control_task.h"
@@ -60,6 +64,7 @@
 #include "hal_gpio.h"
 #include "hal_i2c.h"
 #include "hal_ledc.h"
+#include "hal_rtcmem.h"
 #include "hal_sys.h"
 #include "hal_time.h"
 
@@ -72,6 +77,12 @@ static const char *TAG_STATUS = "status";
 static const char *TAG_I2C = "i2c";
 static const char *TAG_BMP280 = "bmp280";
 static const char *TAG_MPU6050 = "mpu6050";
+static const char *TAG_BLACKBOX = "blackbox";
+
+/* The black-box handle. Only a pointer into RTC memory: the log itself survives the reset, this
+ * pointer does not and is set again by blackbox_open() at every boot. One writer at a time
+ * (ADR-002): app_main until the control task starts, then only the control task (T13 checkpoint 5). */
+static blackbox_t s_bb;
 
 /* The two sensors' HAL indices, filled in at boot. File-scope so the ID reads (and later the
  * sensor drivers) can use them. Start as HAL_I2C_DEV_INVALID, not the zero a static would get:
@@ -83,6 +94,42 @@ static hal_i2c_dev_t s_dev_bmp280 = HAL_I2C_DEV_INVALID;
 /* The BMP280's calibration, needed for every temperature conversion. Written once by
  * bmp280_bringup() and handed to the sampler task at its start (a copy), never changed after. */
 static bmp280_calib_t s_bmp280_calib;
+
+/* Ms since boot on the FreeRTOS tick (1 tick = 1 ms): the same clock the control task stamps its
+ * black-box records with, so the t= values of one boot can be compared. */
+static uint32_t tick_ms(void)
+{
+    return (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+}
+
+/* §6: open the log that survived the reset (or start it fresh), then make the reset reason its first
+ * entry of this boot. Runs before any task that could add events, so nothing else writes yet. */
+static void blackbox_start(const hal_reset_reason_t *reset)
+{
+    size_t len = 0;
+    void *buf = hal_rtcmem_blackbox(&len);
+    bb_why_t why = BB_WHY_NONE;
+
+    if (blackbox_open(&s_bb, buf, len, &why) == BB_RESTORED) {
+        ESP_LOGI(TAG_BLACKBOX, "RESTORED count=%u boot=%" PRIu32, (unsigned)blackbox_count(&s_bb),
+                 blackbox_boot(&s_bb));
+    } else {
+        /* Expected after a power loss or the first flash; a warning so a surprise FRESH stands out. */
+        ESP_LOGW(TAG_BLACKBOX, "FRESH (%s)", blackbox_why_name(why));
+    }
+    /* Verified result: sizeof the RTC struct <= 600. The address shows where the linker put it
+     * (0x5000xxxx = RTC slow memory). */
+    ESP_LOGI(TAG_BLACKBOX, "size=%u of %u bytes at %p", (unsigned)sizeof(blackbox_store_t), (unsigned)len, buf);
+
+    /* T14 fills the culprit struct from the watchdog ISR. Taking it now clears it, so it is reported
+     * once. Until T14 maps the name to a number, aux stays 0 and the name only goes to the log. */
+    char culprit[HAL_RTCMEM_CULPRIT_MAX + 1];
+    const bool has_culprit = hal_rtcmem_culprit_take(culprit, sizeof(culprit));
+
+    blackbox_add(&s_bb, BB_EV_RESET, (uint8_t)reset->code, 0U, tick_ms());
+    ESP_LOGI(TAG_BLACKBOX, "+ RESET %d (%s)%s%s", reset->code, reset->name, has_culprit ? " culprit=" : "",
+             has_culprit ? culprit : "");
+}
 
 /* Return true once `*next_us` has passed, and move it one period on. The new deadline is the
  * old one plus the period (not now_us plus the period), so a repeating job stays on its grid. */
@@ -298,6 +345,9 @@ void app_main(void)
     ESP_LOGI(TAG_BOOT, "free_heap=%" PRIu32, hal_sys_free_heap());
     ESP_LOGI(TAG_BOOT, "min_free_heap=%" PRIu32, hal_sys_min_free_heap());
 
+    /* First, before any task runs: the RESET record must be the first entry of this boot (§6). */
+    blackbox_start(&reset);
+
     /* All four LEDs start as LOW outputs. Blue too: LEDC only takes over the pin's output
      * signal, so the GPIO setup still decides the pulls (both off) and the level before PWM. */
     /* Init errors mean a wrong pin or setting in board_pins.h / app_config.h: stop at boot. */
@@ -312,7 +362,8 @@ void app_main(void)
     ESP_ERROR_CHECK(hal_ledc_init(PIN_LED_BLUE, APP_LEDC_FREQ_HZ, (uint8_t)APP_LEDC_RES_BITS));
 
     /* Before the sampler: its first window goes into the control task's queue. */
-    if (!control_task_start()) {
+    /* Hands over the black box: after this line app_main never writes it again (one writer). */
+    if (!control_task_start(&s_bb)) {
         ESP_LOGE(TAG_BOOT, "control task not created");
     }
     /* T10: the 1 kHz button tick. Started from app_main, so its interrupt sits on core 0 with the

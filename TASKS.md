@@ -39,7 +39,7 @@ Companion to `TASK.md` (the spec). Section numbers like **§2** refer to that fi
 | T10 | Tick ISR + button decoder + latency instrumentation | Buttons | §4, §9 | `button_decoder` | ☑ 2026-11-29 (CQs deferred to project end) |
 | T11 | Device FSM and LED patterns on paper | FSM | §3, §4, §5 | | ☑ 2026-11-29 |
 | T12 | FSM + indicator implementation, integration, latency | FSM | §3, §4, §5, §9 | `monitor_fsm`, `indicator` | ☑ 2026-11-29 (camera items by eye, CQs deferred) |
-| T13 | Black box in RTC RAM, dump on double press | Black box | §6 | `blackbox` | ☐ |
+| T13 | Black box in RTC RAM, dump on double press | Black box | §6 | `blackbox` | ☑ 2026-11-29 (RST loses the log: (a)/(b)/CQ2 amended, CQs deferred) |
 | T14 | Task watchdog, fault simulation, reset-cause flash code | Self-monitoring | §5, §7 | | ☐ |
 | T15 | Standby: 10 Hz, sensor low-power modes, light sleep | Power | §8, §9 | | ☐ |
 | T16 | Deep sleep after 60 s, button wake, sleep-cycle count | Power | §4, §6, §8 | | ☐ |
@@ -365,9 +365,14 @@ Steps:
 - (c) Boot log `blackbox: FRESH (crc)` with the corruption line, `RESTORED` without it.
 - `sizeof` the RTC struct logged and ≤ 600 bytes.
 
+**Amended 2026-11-29 (T13 bench, user's decision A).** On this board the RST button does **not** keep the log: every RST press (4 boots) and every EN-low pulse from the serial port's RTS line (1, 5, 10, 20, 50, 100, 200, 500 ms) gave `FRESH (magic)`, with the magic word found as `0xEEFD4CFE` ± a few bits (16–19 of 32 bits off `0x424C4B31`), not 0 and not a slightly faded magic. EN low powers the RTC memory down like a power loss. So the items read:
+- Step 5 (a): run a scenario, double press, **hold MODE > 2 s** (the T12 deep-sleep stub calls `esp_restart()`), double press again. A crash (`RESET 4`) and the task watchdog (`RESET 6`) are added to this check in T14.
+- (a) After the `esp_restart()` the boot log says `blackbox: RESTORED count=<n> boot=<b>` and the dump shows the pre-reset entries **plus** a new `RESET 3 (SW)` entry at the start of the new boot; the count never exceeds 64.
+- (b) Both a 10 s USB unplug **and** an RST press give exactly **one** entry, `RESET 1 (POWERON)`, and `blackbox: FRESH (magic)` or `FRESH (crc)`.
+
 **Control questions**
 1. What exactly is "garbage" in RTC RAM after power-up, and why is a magic word alone not enough to detect it?
-2. Why does pressing RST keep the log although the reset reason says POWERON?
+2. (Amended 2026-11-29, see above.) Why does the RST button lose the log although `esp_restart()` keeps it, and what does that tell you about where the RTC memory gets its power during each kind of reset?
 3. If the chip crashed between writing a record and writing the CRC, what happens at the next boot, and is that acceptable under §6?
 
 ### T14. Task watchdog, fault simulation, reset-cause flash code

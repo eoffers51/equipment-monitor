@@ -10,12 +10,14 @@
 
 #include "freertos/FreeRTOS.h"
 
+#include "blackbox.h"
 #include "events.h"
 
 /** Create the queue (static storage) and the task, pinned to APP_CONTROL_CORE. Call once from
  *  app_main, BEFORE sampler_task_start(), so the queue exists before the first window.
- *  Returns false if the task could not be created. */
-bool control_task_start(void);
+ *  bb: the opened black box (T13). From this call on the control task is its ONLY writer (ADR-002):
+ *  the caller must not add to it any more. Returns false if the task could not be created. */
+bool control_task_start(blackbox_t *bb);
 
 /** Send an event without waiting (safe from any task, never from an ISR). If the queue is full the
  *  event is dropped and counted, never waited for: the sampler must not block on the control task.

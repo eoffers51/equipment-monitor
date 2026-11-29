@@ -72,6 +72,14 @@ _Static_assert(APP_I2C_SCAN_FIRST_ADDR <= APP_I2C_SCAN_LAST_ADDR && APP_I2C_SCAN
 #define APP_SAMPLER_TEMP_EVERY 6U
 /* MPU read failures in a row before hal_i2c_bus_reset() (T07 step 3). */
 #define APP_SAMPLER_ERR_STREAK_RESET 10U
+/* T13: an I2C fault goes into the black box at the first error and then every 10th (1, 10, 20, ...):
+ * a 3 s outage at ~10 errors/s gives ~4 records instead of 30. */
+#define APP_BB_I2C_FAULT_STEP 10U
+/* T13: the dump prints at most 2 lines per control-loop pass. One line is ~5.5-6 ms on the 115200 baud
+ * UART console (measured: 16 lines in 87.6 ms; 8 lines per pass = up to 49 ms). 2 lines = ~12 ms, so a
+ * press during a dump still meets §9: 7 ms debounce + 12 ms < 20 ms (user's decision 2026-11-29).
+ * A full 64-entry dump then takes 32 passes, ~0.7 s. */
+#define APP_BB_DUMP_LINES_PER_PASS 2U
 
 /* Control task (T08; T12 makes it the real one). Core 0 with logging and app_main, away from the
  * sampler. Priority 5: above app_main (1), below the sampler (10, other core anyway).

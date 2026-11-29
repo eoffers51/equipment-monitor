@@ -14,7 +14,19 @@
 typedef enum {
     EVT_WINDOW = 0, /* one 50 ms analysis window from the sampler (T08) */
     EVT_BUTTON,     /* one decoded button event from the 1 kHz tick ISR (T10) */
+    EVT_FAULT,      /* a fault counter crossed a step (T13: I2C errors), for the black box */
 } app_evt_type_t;
+
+typedef enum {
+    APP_FAULT_I2C = 0, /* failed MPU or BMP280 reads; count = total since boot */
+} app_fault_kind_t;
+
+/* A fault report. Sent at a crossing, not per error: an unplugged SDA makes ~10 errors per second,
+ * and one record per error would push every other event out of the 64-entry black box. */
+typedef struct {
+    app_fault_kind_t kind;
+    uint32_t count;
+} app_fault_evt_t;
 
 /* A button event with the two µs timestamps the §9 latency needs. */
 typedef struct {
@@ -28,5 +40,6 @@ typedef struct {
     union {
         analysis_result_t window; /* EVT_WINDOW */
         app_btn_evt_t button;     /* EVT_BUTTON */
+        app_fault_evt_t fault;    /* EVT_FAULT */
     };
 } app_evt_t;

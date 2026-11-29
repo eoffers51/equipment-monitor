@@ -38,6 +38,21 @@ static TaskHandle_t s_task; /* for the stack check from the logging side */
  * keeps forever, and only this task touches it. */
 static analysis_t s_analysis;
 
+/* T13: total I2C read failures since boot (MPU + BMP280). At the first one and every
+ * APP_BB_I2C_FAULT_STEP-th the control task gets an EVT_FAULT for the black box. The sampler must not
+ * write the black box itself: it runs on the other core and the black box has one writer (ADR-002).
+ * control_post() never waits, so a full queue costs a record, never a sample. */
+static uint32_t s_i2c_err_total;
+
+static void count_i2c_fault(void)
+{
+    s_i2c_err_total++;
+    if (s_i2c_err_total == 1U || (s_i2c_err_total % APP_BB_I2C_FAULT_STEP) == 0U) {
+        const app_evt_t evt = {.type = EVT_FAULT, .fault = {.kind = APP_FAULT_I2C, .count = s_i2c_err_total}};
+        (void)control_post(&evt);
+    }
+}
+
 /* Per-second statistics, reset after every stats line, so each line describes one second.
  * Only this task touches them: no lock needed. */
 typedef struct {
@@ -166,6 +181,7 @@ static void sampler_task(void *arg)
              * as a sample: no edge, no timestamp, so it is not part of the 1 kHz stream. */
             if (mpu6050_read_accel(s_cfg.mpu, &x, &y, &z) != ESP_OK) {
                 st.i2c_err++;
+                count_i2c_fault();
                 err_streak++;
                 if (err_streak >= APP_SAMPLER_ERR_STREAK_RESET) {
                     (void)hal_i2c_bus_reset();
@@ -198,6 +214,7 @@ static void sampler_task(void *arg)
                                     (int32_t)z - APP_MPU_OFFSET_Z);
             } else {
                 st.i2c_err++; /* hal_i2c counted it in hal_i2c_error_count() as well */
+                count_i2c_fault();
                 err_streak++;
                 if (err_streak >= APP_SAMPLER_ERR_STREAK_RESET) {
                     /* Safe without a lock now: this task is the only bus user after boot. */
@@ -244,6 +261,7 @@ static void sampler_task(void *arg)
                         analysis_feed_temp(&s_analysis, temp_centi);
                     } else {
                         st.temp_err++;
+                        count_i2c_fault();
                     }
                 }
             }
