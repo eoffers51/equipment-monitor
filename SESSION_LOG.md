@@ -38,7 +38,7 @@ Keep **Current state** short and up to date. Add new entries at the top of **His
 - Predictions: power loss → "crc" (wrong: magic fails first); RST tap keeps / hold loses (wrong: both lose). Learner explained (c): magic at byte 0, byte 100 under the CRC.
 - Debugging: RST → FRESH (magic); hypotheses time-decay vs cleared; temporary magic log + RTS pulse sweep 1-500 ms → always lost, value ≈ 0xEEFD4CFE. Claude's earlier "monitor-open reset kept it" claim was probably wrong (corrected to the user). User decision A: TASKS.md amended.
 - Claude's estimates corrected by measurement: blackbox_add "< 0.1 ms" was 0.6 ms (160 MHz, not 240); dump 87.6 ms for 16 lines → chunked; header+2 lines 15.6 ms → header own pass.
-- Log approved; committed + pushed.
+- Log approved; committed + pushed 244cbde.
 
 ### 2026-11-29 — T12 (closed)
 - Prediction lat_us: (a) ≈ 7 ms → correct (FSM + apply + indicator ≈ 25 µs; the 7 ms is the debounce). All checkpoints by Claude on request.
