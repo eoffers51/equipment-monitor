@@ -93,6 +93,22 @@ _Static_assert(APP_I2C_SCAN_FIRST_ADDR <= APP_I2C_SCAN_LAST_ADDR && APP_I2C_SCAN
 #define APP_BLUE_FULL_SCALE_MG 400U
 #define APP_BLUE_DUTY_MAX 255U
 
+/* §2 thresholds (T09 checkpoint 1). A level rises after > APP_QUALIFY_MS continuously >= on and
+ * falls after > APP_QUALIFY_MS continuously < off (threshold.h). Order: warn_off < warn_on <= alarm_off < alarm_on.
+ * Vibration in mg: at rest 5-6, single taps 76-110 (one window), shaking 500-970 (T08 bench). */
+#define APP_QUALIFY_MS 200U
+#define APP_VIB_WARN_ON_MG 150
+#define APP_VIB_WARN_OFF_MG 120
+#define APP_VIB_ALARM_ON_MG 300
+#define APP_VIB_ALARM_OFF_MG 250
+/* Temperature in 0.01 degC, relative to the ambient the sensor reads at rest in this room
+ * (21.3 degC on 2026-11-29): warn +3 / +2, alarm +6 / +5 degC (TASKS.md T09 step 1). */
+#define APP_TEMP_AMBIENT_CENTI 2130
+#define APP_TEMP_WARN_ON_CENTI (APP_TEMP_AMBIENT_CENTI + 300)
+#define APP_TEMP_WARN_OFF_CENTI (APP_TEMP_AMBIENT_CENTI + 200)
+#define APP_TEMP_ALARM_ON_CENTI (APP_TEMP_AMBIENT_CENTI + 600)
+#define APP_TEMP_ALARM_OFF_CENTI (APP_TEMP_AMBIENT_CENTI + 500)
+
 /* Period of the app_main loop. Timing inside the loop comes from the µs clock, not from
  * counting loops, so this only sets how quickly a change is noticed (at most this late). */
 #define APP_MAIN_LOOP_MS 10U

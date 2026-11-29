@@ -35,7 +35,7 @@ Companion to `TASK.md` (the spec). Section numbers like **§2** refer to that fi
 | T06 | MPU-6050: wake, 1 kHz config, gravity check | Sensors | §1 | | ☑ 2026-11-28 |
 | T07 | Data-ready interrupt → sampler task, jitter, lost samples | Timing | §1, §9 | | ☑ 2026-11-28 (CQs skipped, owed) |
 | T08 | Analysis: dynamic RMS, temperature mean, blue load LED | Analysis | §2, §5 | `analysis` | ☑ 2026-11-29 (CQs deferred to project end) |
-| T09 | Thresholds: hysteresis + 200 ms qualification | Analysis | §2 | `analysis` (threshold) | ☐ |
+| T09 | Thresholds: hysteresis + 200 ms qualification | Analysis | §2 | `analysis` (threshold) | ☑ 2026-11-29 (CQs deferred to project end) |
 | T10 | Tick ISR + button decoder + latency instrumentation | Buttons | §4, §9 | `button_decoder` | ☐ |
 | T11 | Device FSM and LED patterns on paper | FSM | §3, §4, §5 | | ☐ |
 | T12 | FSM + indicator implementation, integration, latency | FSM | §3, §4, §5, §9 | `monitor_fsm`, `indicator` | ☐ |
@@ -262,6 +262,8 @@ Steps:
 - Host tests: ≥ 8 pass; the 20 ms spike case is tested with an amplitude 10 × the alarm threshold.
 - Serial log: 10 single taps → **0** level-change lines; the 1 s shake → exactly `vib NORMAL->ALARM` then `vib ALARM->WARNING`/`->NORMAL` as it decays. A temporary debug line `vib window above alarm_on t=<ms>` on the first window over the threshold shows the level change stamped 200–250 ms later.
 - Finger test: `temp NORMAL->WARNING` after the mean passes warn_on for ≥ 200 ms, and `WARNING->NORMAL` only after it drops below warn_off.
+
+**Amended 2026-11-29 (T09 bench, user's decision).** The qualification rule is "strictly more than 200 ms continuously" (§2 "longer than 200 ms"): every window adds its own dt, so at 50 ms the level changes on the 5th window above, and at 500 ms (standby) on the 1st. A real hand shake starts softly, passes warn_on before alarm_on, and may dip under alarm_on once, so the 1 s shake may read `vib NORMAL->WARNING` then `WARNING->ALARM` instead of a direct `NORMAL->ALARM`; both are correct. The 200–250 ms is measured from the **last** `vib window above alarm_on` line before the ALARM line (bench: 106574 → 106774 ms = 200 ms). On the way down `ALARM->NORMAL` may go via a WARNING that lasts a single window.
 
 **Control questions**
 1. Draw the four thresholds and show a signal that would flicker without hysteresis but is stable with it.

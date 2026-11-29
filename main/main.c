@@ -31,6 +31,8 @@
  *      EVT_WINDOW to the control task (main/control_task.c, core 0), which logs one summary per second
  *      and sets the blue LED's duty from every window: max(0, rms_mg - 10) × 255 / 390, at most 255
  *      (10 mg noise floor, user's decision: duty 3 from the sensor noise was faintly visible at rest).
+ * T09: the control task runs each window through a threshold per signal (hysteresis + > 200 ms
+ *      qualification, analysis/threshold.h) and logs every level change: `level vib NORMAL->ALARM t=<ms>`.
  */
 
 #include <inttypes.h>

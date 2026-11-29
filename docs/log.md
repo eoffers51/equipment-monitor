@@ -357,3 +357,30 @@ Open: sampler read_max rose to 441–497 µs (T07: 343–409), still < 500.
 ### Control questions
 
 Deferred to the end of the project (learner's decision, 2026-11-29).
+
+## T09 Thresholds: hysteresis + 200 ms qualification (2026-11-29)
+
+### Results
+
+Rule (checkpoint 1): every window adds its dt; a level changes when its timer is > 200 ms
+(5th 50 ms window, 1st 500 ms standby window). Thresholds: vib 150/120, 300/250 mg;
+temp ambient 21.3 °C + 3/+2, +6/+5 → 24.3/23.3, 27.3/26.3 °C.
+Host tests: 17 threshold tests (36 total) pass; 20 ms spike at 3000 mg → no change,
+250 ms → ALARM at 201 ms. Mutations (>=, no reset, off = on) each caught.
+
+| Item | Target | Measured | |
+|---|---|---|---|
+| taps | 0 level lines | 0 (taps max 29–42 mg) | ✅ |
+| 1 s shake | NORMAL->(WARNING->)ALARM, then down | NORMAL->WARNING->ALARM->WARNING->NORMAL | ✅ amended |
+| last above → ALARM | 200–250 ms | 106574 → 106774 = 200 ms | ✅ |
+| finger: up | WARNING > 24.3 °C | 24.54 °C (ALARM at 27.32, peak 28.46) | ✅ |
+| finger: down | NORMAL only < 23.3 °C | ALARM->WARNING 26.25, WARNING->NORMAL 23.29 | ✅ |
+
+Prediction for the shake: NORMAL->ALARM, ALARM->WARNING, WARNING->NORMAL.
+The way down was right (WARNING for one window, 49 ms); the way up went via WARNING
+because the shake started softly.
+Open: sampler read_max 512 µs once (median 437) — over T07's 500 µs limit.
+
+### Control questions
+
+Deferred to the end of the project (learner's decision, 2026-11-29).

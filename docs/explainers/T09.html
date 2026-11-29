@@ -1,0 +1,597 @@
+<title>T09 Thresholds</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: one reading column, same look as T06-T08; sections follow one window value from analysis to the log; the simulator is drawn like analyzer lanes */
+:root {
+  --bg: #f3f5f8; --panel: #ffffff; --fg: #18202b; --muted: #5a6676; --line: #d5dbe4;
+  --accent: #1f4fa8; --accent-soft: #e3ebf8; --hot: #b45a00; --hot-soft: #fbeedd; --ok: #1d7a46; --ok-soft: #e1f2e8;
+  --bus: #6b3fa0; --bus-soft: #efe6f8; --console: #101720; --console-fg: #cfe3d6;
+  --warn: #8a6200; --warn-soft: #fbf0cc; --lv-warn: #e0b000; --alarm: #b3261e; --alarm-soft: #fbe4e2;
+  --display: "Space Grotesk", "Segoe UI", sans-serif; --body: "IBM Plex Sans", "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0f141b; --panel: #171e28; --fg: #e3e8ef; --muted: #96a2b3; --line: #2b3646;
+  --accent: #7ea6ef; --accent-soft: #1c2a43; --hot: #f0a04b; --hot-soft: #3a2a17; --ok: #5cc98a; --ok-soft: #173326;
+  --bus: #b892ec; --bus-soft: #2c2140; --console: #0a0e13; --console-fg: #cfe3d6;
+  --warn: #e8c14a; --warn-soft: #362d12; --lv-warn: #d9b23a; --alarm: #ff8a80; --alarm-soft: #3d1e1c; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #0f141b; --panel: #171e28; --fg: #e3e8ef; --muted: #96a2b3; --line: #2b3646;
+  --accent: #7ea6ef; --accent-soft: #1c2a43; --hot: #f0a04b; --hot-soft: #3a2a17; --ok: #5cc98a; --ok-soft: #173326;
+  --bus: #b892ec; --bus-soft: #2c2140; --console: #0a0e13; --console-fg: #cfe3d6;
+  --warn: #e8c14a; --warn-soft: #362d12; --lv-warn: #d9b23a; --alarm: #ff8a80; --alarm-soft: #3d1e1c; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font: 16px/1.55 var(--body); }
+.wrap { max-width: 900px; margin: 0 auto; padding-block: 32px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 28px; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; }
+h1 { font-size: 2rem; } h2 { font-size: 1.35rem; } h3 { font-size: 1.05rem; }
+p { margin: 0; max-width: 68ch; }
+ul, ol { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 6px; }
+.eyebrow { font: 600 .75rem var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 22px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+code, .mono { font-family: var(--mono); font-size: .92em; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; font-variant-numeric: tabular-nums; width: 100%; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: .8rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+td.num { font-family: var(--mono); text-align: right; white-space: nowrap; }
+.note { color: var(--muted); font-size: .9rem; }
+.tag { font: 600 .7rem var(--mono); letter-spacing: .04em; text-transform: uppercase; border-radius: 4px; padding: 1px 6px; white-space: nowrap; }
+.tag.meas { background: var(--ok-soft); color: var(--ok); }
+.tag.der { background: var(--accent-soft); color: var(--accent); }
+.tag.spec { background: var(--bus-soft); color: var(--bus); }
+.concepts { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.concept { border: 1px solid var(--line); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.concept b { font-family: var(--display); font-size: 1.02rem; }
+.done li { list-style: none; position: relative; }
+.done ul { padding-left: 1.6em; }
+.done li::before { content: ""; position: absolute; left: -1.5em; top: .3em; width: .9em; height: .9em; border: 2px solid var(--accent); border-radius: 3px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.btn { font: 500 .9rem var(--mono); border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 6px; padding: 7px 12px; cursor: pointer; }
+.btn[aria-pressed="true"] { background: var(--accent); color: var(--panel); border-color: var(--accent); }
+.btn.scn { border-color: var(--accent); }
+.btn:disabled { opacity: .5; cursor: default; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--hot); outline-offset: 2px; }
+select { font: 500 .9rem var(--mono); border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 6px; padding: 6px 8px; max-width: 100%; }
+label { font-size: .92rem; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+figure { margin: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+figcaption { color: var(--muted); font-size: .9rem; max-width: 70ch; }
+/* diagrams */
+svg { display: block; }
+svg text { fill: var(--fg); font-family: var(--mono); }
+svg .mut { fill: var(--muted); }
+svg .box { fill: var(--panel); stroke: var(--fg); stroke-width: 1.5; }
+svg .queue { fill: var(--bus-soft); stroke: var(--bus); stroke-width: 1.5; }
+svg .ctrl { fill: var(--bg); stroke: var(--muted); stroke-width: 1.5; }
+svg .newbox { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 7 4; }
+svg .later { fill: none; stroke: var(--muted); stroke-width: 1.3; stroke-dasharray: 5 4; }
+svg .con { fill: var(--console); stroke: var(--console); }
+svg .t-con { fill: var(--console-fg); }
+svg .flow { stroke: var(--fg); stroke-width: 1.6; fill: none; }
+svg .qflow { stroke: var(--bus); stroke-width: 1.8; fill: none; }
+svg .lflow { stroke: var(--muted); stroke-width: 1.4; fill: none; stroke-dasharray: 5 4; }
+svg .ah { fill: var(--fg); } svg .ahq { fill: var(--bus); } svg .ahm { fill: var(--muted); }
+svg .t-acc { fill: var(--accent); } svg .t-bus { fill: var(--bus); } svg .t-hot { fill: var(--hot); }
+svg .t-warn { fill: var(--warn); } svg .t-alarm { fill: var(--alarm); } svg .t-ok { fill: var(--ok); }
+svg .newtag { fill: var(--hot-soft); stroke: var(--hot); stroke-width: 1; }
+svg .axis { stroke: var(--muted); stroke-width: 1.2; }
+svg .grid { stroke: var(--line); stroke-width: 1; }
+svg .l-warn { stroke: var(--warn); stroke-width: 2.2; }
+svg .l-alarm { stroke: var(--alarm); stroke-width: 2.2; }
+svg .dash { stroke-dasharray: 7 4; }
+svg .b-warn { fill: var(--warn-soft); }
+svg .b-alarm { fill: var(--alarm-soft); }
+svg .bench { stroke: var(--ok); stroke-width: 4; stroke-linecap: round; }
+svg .bench-ah { fill: var(--ok); }
+/* simulator */
+.canvasbox { width: 100%; min-width: 0; }
+canvas { display: block; width: 100%; height: 420px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font: .82rem var(--mono); color: var(--muted); }
+.legend i { display: inline-block; width: 18px; height: 3px; vertical-align: middle; margin-right: 6px; border-radius: 2px; }
+.legend i.dashed { background: none !important; border-top: 3px dashed; height: 0; }
+.legend i.sw { height: 10px; width: 14px; }
+.stepbox { font-family: var(--mono); font-size: .92rem; border-left: 3px solid var(--hot); padding: 6px 12px; min-height: 2.6em; }
+.simtop { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+.ctlgroup { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ctlgroup > span { font: 600 .72rem var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.levelchip { font: 600 1rem var(--mono); border-radius: 6px; padding: 6px 12px; display: inline-flex; align-items: center; gap: 8px; border: 2px solid currentColor; }
+.levelchip .dot { width: 12px; height: 12px; border-radius: 50%; background: currentColor; }
+.lv0 { color: var(--ok); } .lv1 { color: var(--warn); } .lv2 { color: var(--alarm); }
+.meters { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
+.meter { border: 1px solid var(--line); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.meter .hd { display: flex; justify-content: space-between; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.meter b { font: 600 .9rem var(--mono); }
+.meter .cond { font: .78rem var(--mono); color: var(--muted); }
+.meter .track { height: 10px; border-radius: 5px; background: var(--bg); border: 1px solid var(--line); overflow: hidden; }
+.meter .fill { height: 100%; width: 0; }
+.meter .st { font: .8rem var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); }
+.meter.run .st { color: var(--fg); }
+.meter.acts { border-color: var(--accent); }
+.meter .act { font: 600 .66rem var(--mono); text-transform: uppercase; letter-spacing: .05em; color: var(--accent); }
+.console { background: var(--console); color: var(--console-fg); border-radius: 8px; padding: 10px 12px; font: .82rem/1.6 var(--mono); min-height: 7.4em; overflow-x: auto; white-space: pre; }
+.predict-box { border: 2px solid var(--accent); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.choice { display: flex; flex-wrap: wrap; gap: 8px; }
+.choice label { border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer; font-family: var(--mono); }
+.choice input { margin-right: 6px; accent-color: var(--accent); }
+.reveal { font-family: var(--mono); font-size: .9rem; border-left: 3px solid var(--accent); padding: 4px 12px; }
+.turn { background: var(--hot-soft); border-color: var(--hot); }
+.turn ol { gap: 10px; }
+.predict { border: 2px solid var(--accent); }
+.conv { border: 1px dashed var(--accent); border-radius: 8px; padding: 10px 12px; font-size: .92rem; }
+@media (max-width: 680px) { .simtop { grid-template-columns: 1fr; } h1 { font-size: 1.6rem; } section { padding: 16px; } canvas { height: 400px; } }
+@media (prefers-reduced-motion: no-preference) { .btn { transition: background .15s, border-color .15s; } .meter .fill { transition: width .08s linear; } }
+</style>
+
+<div class="wrap">
+  <header style="display:flex;flex-direction:column;gap:8px">
+    <span class="eyebrow">Equipment Monitor · T09 · §2 Analysis</span>
+    <h1>When does a vibration number become an alarm?</h1>
+    <p>Since T08 the device makes one vibration number and one temperature mean every 50 ms. Now each number gets a level: NORMAL, WARNING or ALARM. The level must not jump on a single tap, and it must not flicker when the number sits near a line.</p>
+  </header>
+
+  <section>
+    <span class="eyebrow">Three new ideas</span>
+    <div class="concepts">
+      <div class="concept"><b>Level</b><span>The state of one signal: NORMAL, WARNING or ALARM. Vibration and temperature each have their own level. A strong exceedance may go from NORMAL straight to ALARM.</span></div>
+      <div class="concept"><b>Hysteresis</b><span>Two lines per level instead of one. The value must pass the higher <i>on</i> line to go up, and the lower <i>off</i> line to go down. Between the two lines the level keeps what it was.</span></div>
+      <div class="concept"><b>Qualification time</b><span>The value must stay past a line for 200 ms without a break before the level changes. One window back on the other side resets the count to zero.</span></div>
+    </div>
+  </section>
+
+  <section>
+    <span class="eyebrow">Step 3 · where it sits</span>
+    <h2>One window value, one level per signal</h2>
+    <figure>
+      <div class="scroll">
+        <svg viewBox="0 0 900 300" style="width:100%;min-width:660px;height:auto" role="img" aria-label="Block diagram: every 50 ms the analysis component from T08 sends rms_mg and temp_mean_centi through the EVT_WINDOW queue to the control task. Inside the control task, new in T09, one threshold per signal is fed with the value and dt = 50 ms. When a level changes, the control task prints a log line. Later, in T12, the level change goes to the monitor_fsm.">
+          <defs>
+            <marker id="a-fg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+            <marker id="a-q" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="ahq"/></marker>
+            <marker id="a-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="ahm"/></marker>
+          </defs>
+          <!-- analysis -->
+          <rect x="16" y="56" width="176" height="100" rx="8" class="box"/>
+          <text x="28" y="80" font-size="13.5" font-weight="600">analysis</text>
+          <text x="28" y="98" font-size="11" class="mut">T08 · sampler, core 1</text>
+          <text x="28" y="120" font-size="11">1 window = 50 ms</text>
+          <text x="28" y="138" font-size="11">rms_mg, temp_mean</text>
+          <path d="M192 106 H222" class="qflow" marker-end="url(#a-q)"/>
+          <text x="196" y="98" font-size="10" class="t-bus">20/s</text>
+          <!-- queue -->
+          <rect x="224" y="76" width="118" height="60" rx="6" class="queue"/>
+          <text x="236" y="100" font-size="12" font-weight="600" class="t-bus">queue</text>
+          <text x="236" y="120" font-size="11">EVT_WINDOW</text>
+          <path d="M342 106 H372" class="qflow" marker-end="url(#a-q)"/>
+          <!-- control task -->
+          <rect x="374" y="14" width="312" height="206" rx="8" class="ctrl"/>
+          <text x="388" y="36" font-size="12" font-weight="600">control task · core 0</text>
+          <rect x="566" y="22" width="108" height="18" rx="4" class="newtag"/>
+          <text x="620" y="35" font-size="10" text-anchor="middle" class="t-hot">new in T09</text>
+          <rect x="390" y="52" width="280" height="70" rx="6" class="newbox"/>
+          <text x="402" y="74" font-size="12" font-weight="600" class="t-acc">threshold · vibration</text>
+          <text x="402" y="94" font-size="11">threshold_feed(rms_mg, 50)</text>
+          <text x="402" y="111" font-size="10" class="mut">150/120 · 300/250 mg</text>
+          <rect x="390" y="134" width="280" height="70" rx="6" class="newbox"/>
+          <text x="402" y="156" font-size="12" font-weight="600" class="t-acc">threshold · temperature</text>
+          <text x="402" y="176" font-size="11">threshold_feed(temp_mean, 50)</text>
+          <text x="402" y="193" font-size="10" class="mut">ambient +3/+2 · +6/+5 °C</text>
+          <!-- out to log -->
+          <path d="M686 106 H716" class="flow" marker-end="url(#a-fg)"/>
+          <text x="690" y="98" font-size="10" class="mut">change</text>
+          <rect x="718" y="56" width="166" height="100" rx="8" class="con"/>
+          <text x="730" y="80" font-size="11" class="t-con">level vib</text>
+          <text x="730" y="98" font-size="11" class="t-con">NORMAL-&gt;ALARM</text>
+          <text x="730" y="116" font-size="11" class="t-con">t=&lt;ms&gt;</text>
+          <text x="730" y="134" font-size="11" class="t-con">value=&lt;mg&gt;</text>
+          <text x="718" y="176" font-size="10" class="mut">serial log, T09</text>
+          <!-- later: FSM -->
+          <path d="M530 220 V250" class="lflow" marker-end="url(#a-m)"/>
+          <text x="540" y="240" font-size="10" class="mut">later</text>
+          <rect x="374" y="252" width="312" height="40" rx="6" class="later"/>
+          <text x="388" y="277" font-size="11.5" class="mut">monitor_fsm · T12 · device state</text>
+        </svg>
+      </div>
+      <figcaption>The threshold code lives inside the <code>analysis</code> component, so it has no ESP-IDF code and runs in the host tests. The control task calls it once per window for each signal. It returns a new level, or "no change". Only a change is printed.</figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <span class="eyebrow">Step 1 · the four lines</span>
+    <h2>The threshold ladder for vibration</h2>
+    <p>These are the start values from TASKS.md. The <i>on</i> line of each level sits above its <i>off</i> line. The shaded strip between them is the hysteresis band.</p>
+    <figure>
+      <div class="scroll">
+        <svg viewBox="0 0 700 400" style="width:100%;min-width:560px;height:auto" role="img" aria-label="Vertical milli-g scale from 0 to 400. Four lines: warn_off 120, warn_on 150, alarm_off 250, alarm_on 300. The strip from 120 to 150 and the strip from 250 to 300 are hysteresis bands where the level holds. On the right, the learner's bench values from T08: rest 5 to 6 mg, typing 8 to 25 mg, single taps 76 to 110 mg, shaking 500 to 970 mg, which is above the top of the scale.">
+          <defs>
+            <marker id="a-ok" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 10L5 0L10 10z" class="bench-ah"/></marker>
+          </defs>
+          <!-- y = 370 - mg * 0.85 -->
+          <rect x="70" y="242.5" width="360" height="25.5" class="b-warn"/>
+          <rect x="70" y="115" width="360" height="42.5" class="b-alarm"/>
+          <line x1="70" y1="30" x2="70" y2="370" class="axis"/>
+          <line x1="70" y1="370" x2="430" y2="370" class="axis"/>
+          <g font-size="11" text-anchor="end" class="mut">
+            <text x="62" y="374" class="mut">0</text>
+            <text x="62" y="289" class="mut">100</text>
+            <text x="62" y="204" class="mut">200</text>
+            <text x="62" y="119" class="mut">300</text>
+            <text x="62" y="34" class="mut">400</text>
+          </g>
+          <text x="16" y="20" font-size="11" class="mut">vib_rms_mg</text>
+          <line x1="70" y1="30" x2="430" y2="30" class="grid"/>
+          <line x1="70" y1="285" x2="430" y2="285" class="grid"/>
+          <line x1="70" y1="200" x2="430" y2="200" class="grid"/>
+          <!-- the four lines -->
+          <line x1="70" y1="115" x2="430" y2="115" class="l-alarm"/>
+          <line x1="70" y1="157.5" x2="430" y2="157.5" class="l-alarm dash"/>
+          <line x1="70" y1="242.5" x2="430" y2="242.5" class="l-warn"/>
+          <line x1="70" y1="268" x2="430" y2="268" class="l-warn dash"/>
+          <text x="438" y="119" font-size="11.5" font-weight="600" class="t-alarm">alarm_on 300</text>
+          <text x="438" y="161.5" font-size="11.5" font-weight="600" class="t-alarm">alarm_off 250</text>
+          <text x="438" y="246.5" font-size="11.5" font-weight="600" class="t-warn">warn_on 150</text>
+          <text x="438" y="272" font-size="11.5" font-weight="600" class="t-warn">warn_off 120</text>
+          <!-- what each zone does -->
+          <g font-size="11">
+            <text x="82" y="60">above alarm_on:</text>
+            <text x="82" y="76" class="mut">NORMAL or WARNING rises to ALARM</text>
+            <text x="82" y="140" class="t-alarm">alarm band: ALARM holds</text>
+            <text x="82" y="190">between the bands:</text>
+            <text x="82" y="206" class="mut">NORMAL rises to WARNING</text>
+            <text x="82" y="222" class="mut">ALARM falls to WARNING</text>
+            <text x="82" y="259" class="t-warn">warning band: level holds</text>
+            <text x="82" y="300">below warn_off:</text>
+            <text x="82" y="316" class="mut">WARNING or ALARM falls to NORMAL</text>
+          </g>
+          <!-- bench values -->
+          <text x="560" y="20" font-size="11" font-weight="600" class="t-ok">your bench (T08)</text>
+          <line x1="580" y1="80" x2="580" y2="34" class="bench" marker-end="url(#a-ok)"/>
+          <text x="592" y="52" font-size="11">shaking</text>
+          <text x="592" y="67" font-size="11" class="mut">500–970 ↑</text>
+          <line x1="580" y1="305.4" x2="580" y2="276.5" class="bench"/>
+          <text x="592" y="294" font-size="11">taps 76–110</text>
+          <line x1="580" y1="363.2" x2="580" y2="348.8" class="bench"/>
+          <text x="592" y="352" font-size="11">typing 8–25</text>
+          <line x1="580" y1="365.8" x2="580" y2="364.9" class="bench"/>
+          <text x="592" y="372" font-size="11">rest 5–6</text>
+        </svg>
+      </div>
+      <figcaption>Solid line = <i>on</i>, dashed line = <i>off</i>. Every arrow word in the drawing ("rises", "falls") happens only after 200 ms on that side of the line. Shaking is above the top of this scale.</figcaption>
+    </figure>
+    <h3>Temperature: the same shape, other numbers</h3>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>line</th><th>rule</th><th style="text-align:right">with ambient 21.3 °C</th><th style="text-align:right">temp_mean_centi</th><th>source</th></tr></thead>
+        <tbody>
+          <tr><td>alarm_on</td><td>ambient + 6 °C</td><td class="num">27.3 °C</td><td class="num">2730</td><td><span class="tag der">derived</span></td></tr>
+          <tr><td>alarm_off</td><td>ambient + 5 °C</td><td class="num">26.3 °C</td><td class="num">2630</td><td><span class="tag der">derived</span></td></tr>
+          <tr><td>warn_on</td><td>ambient + 3 °C</td><td class="num">24.3 °C</td><td class="num">2430</td><td><span class="tag der">derived</span></td></tr>
+          <tr><td>warn_off</td><td>ambient + 2 °C</td><td class="num">23.3 °C</td><td class="num">2330</td><td><span class="tag der">derived</span></td></tr>
+          <tr><td>finger on the sensor</td><td>T05 bench</td><td class="num">+3.44 °C in 13 s</td><td class="num"></td><td><span class="tag meas">measured</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">Rules and the 21.3 °C ambient: TASKS.md step 1 and today's room value. Which number is "ambient" for your thresholds: the room air, or what your sensor reads at rest? In T05 the chip read about 1.5 °C above the air next to it. Decide before you write <code>app_config.h</code>.</p>
+  </section>
+
+  <section>
+    <span class="eyebrow">Steps 1, 2 · the rule in time</span>
+    <h2>Threshold simulator</h2>
+    <p>Each bar is one 50 ms window, the value that <code>threshold_feed(value, 50)</code> gets. The four timers below the bars count how long the value has stayed past each line. The coloured strip is the level.</p>
+    <div class="conv"><b>One possible convention.</b> This page starts a timer at 0 ms on the first window past its line, and adds 50 ms for each window after that. The level changes when a timer reaches 200 ms. Your <code>threshold_feed</code> may count differently. Choosing that is checkpoint 1, and your host tests in step 2 must agree with your choice.</div>
+
+    <div class="simtop">
+      <div class="ctlgroup">
+        <span>Inject a signal</span>
+        <div class="predict-box" id="pred-box">
+          <b>Before the first tap: one window at the tap height. Will the level change?</b>
+          <div class="choice" role="radiogroup" aria-label="Your prediction">
+            <label><input type="radio" name="tappred" id="pred-yes" value="yes">it changes</label>
+            <label><input type="radio" name="tappred" id="pred-no" value="no">it stays</label>
+            <label><input type="radio" name="tappred" id="pred-unsure" value="unsure">not sure</label>
+          </div>
+          <div class="row">
+            <label for="tap-h">tap height</label>
+            <select id="tap-h">
+              <option value="3000" selected>3000 mg · 10 × alarm_on (host-test amplitude)</option>
+              <option value="110">110 mg · your hardest bench tap</option>
+            </select>
+          </div>
+          <div class="row">
+            <button class="btn scn" id="b-tap" type="button" disabled>Tap · 1 window</button>
+            <span class="note" id="tap-hint">Pick a prediction to unlock the tap.</span>
+          </div>
+          <div class="reveal" id="tap-reveal" hidden></div>
+        </div>
+        <div class="row">
+          <button class="btn scn" id="b-shake" type="button">Shake 1 s · 500–970 mg</button>
+          <button class="btn scn" id="b-ramp" type="button">Slow ramp up and down</button>
+        </div>
+      </div>
+      <div class="ctlgroup">
+        <span>Drag the level yourself</span>
+        <label for="drag">value for every new window: <b class="mono" id="drag-v">6 mg</b> <span class="note" id="mode-v">(not in use: rest)</span></label>
+        <input type="range" id="drag" min="0" max="500" step="1" value="6">
+        <div class="row">
+          <button class="btn" id="b-release" type="button">Let go · back to rest</button>
+        </div>
+        <span>Time</span>
+        <div class="row" role="group" aria-label="Speed">
+          <button class="btn" id="b-play" type="button">Pause</button>
+          <button class="btn" id="b-step" type="button">Step 1 window</button>
+          <button class="btn" id="sp-1" type="button" aria-pressed="false">real time</button>
+          <button class="btn" id="sp-4" type="button" aria-pressed="true">4× slower</button>
+        </div>
+        <span>Level now</span>
+        <div><span class="levelchip lv0" id="chip"><span class="dot"></span><span id="chip-t">NORMAL</span></span></div>
+      </div>
+    </div>
+
+    <figure>
+      <div class="canvasbox"><canvas id="sim" aria-label="Three lanes over the last 5 seconds of simulated time. Top: one bar per 50 ms window with the four threshold lines. Middle: the level as a coloured strip. Bottom: one row per qualification timer, filling toward 200 ms."></canvas></div>
+      <div class="legend">
+        <span><i style="background:var(--accent)"></i>window value</span>
+        <span><i style="background:var(--alarm)"></i>alarm_on</span>
+        <span><i class="dashed" style="color:var(--alarm)"></i>alarm_off</span>
+        <span><i style="background:var(--warn)"></i>warn_on</span>
+        <span><i class="dashed" style="color:var(--warn)"></i>warn_off</span>
+        <span><i class="sw" style="background:var(--ok)"></i>NORMAL</span>
+        <span><i class="sw" style="background:var(--lv-warn)"></i>WARNING</span>
+        <span><i class="sw" style="background:var(--alarm)"></i>ALARM</span>
+      </div>
+      <div class="stepbox" id="status" aria-live="polite"></div>
+    </figure>
+    <div class="meters" id="meters"></div>
+    <div class="console" id="log" aria-label="Simulated serial log" aria-live="off"></div>
+    <p class="note">Model: one value per 50 ms window, as the control task sees it. Rest windows are 5 or 6 mg and the shake windows are random between 500 and 970 mg, both from your T08 bench. The ramp (5 → 380 → 5 mg in 4.5 s) is a made-up test signal. Values above 500 mg are drawn at the top edge with a small mark. "4× slower" shows 1 s of device time in 4 s. The t in the log is simulated time since the page loaded.</p>
+  </section>
+
+  <section class="done">
+    <span class="eyebrow">Done when (Verified result)</span>
+    <ul>
+      <li>Host tests: at least 8 pass. The 20 ms spike case uses an amplitude of 10 × the alarm threshold.</li>
+      <li>Serial log: 10 single taps give <b>0</b> level-change lines.</li>
+      <li>The 1 s shake gives exactly <code>vib NORMAL-&gt;ALARM</code>, then <code>vib ALARM-&gt;WARNING</code> or <code>-&gt;NORMAL</code> as it decays.</li>
+      <li>A temporary debug line <code>vib window above alarm_on t=&lt;ms&gt;</code> on the first window over the line shows the level change stamped 200–250 ms later.</li>
+      <li>Finger test: <code>temp NORMAL-&gt;WARNING</code> after the mean passes warn_on for at least 200 ms, and <code>WARNING-&gt;NORMAL</code> only after it drops below warn_off.</li>
+    </ul>
+  </section>
+
+  <section class="turn">
+    <span class="eyebrow">Your turn</span>
+    <h2>Guiding prompts for the control questions</h2>
+    <ol>
+      <li>Use the slider. Make the value wander up and down in a narrow range. Where on the ladder must that range sit so the level never changes? Then draw the same wandering signal on paper against one single line, and count what the level would do.</li>
+      <li>Write the 200 ms rule twice: once as a count of windows, once in milliseconds. In standby (T15) one window lasts 500 ms. Put that window length into each version and read what each one does.</li>
+      <li>Draw two 50 ms windows side by side and a 20 ms spike across their border. Which windows see the spike, and how much of each? Then compare that with what a timer needs before a level can change.</li>
+    </ol>
+  </section>
+
+  <section class="predict">
+    <span class="eyebrow">Predict before the bench run</span>
+    <h2>Your finger on the BMP280 for 60 s</h2>
+    <p>In T05 your finger raised the temperature by 3.44 °C in 13 s. Take the temperature lines from the table above. Which <code>level temp</code> lines do you expect in the log, and about how many seconds after you touch the sensor does the first one come? Write your answer, then touch the sensor and read the log.</p>
+  </section>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+/* ---------- model: what threshold_feed(value, 50) could do, one window at a time ---------- */
+const TH = { warn_on: 150, warn_off: 120, alarm_on: 300, alarm_off: 250, qualify: 200, dt: 50 };
+const LV = ["NORMAL", "WARNING", "ALARM"];
+/* index: 0 warn_on, 1 alarm_on, 2 alarm_off, 3 warn_off */
+const TIMERS = [
+  { name: "warn_on", cond: v => v > TH.warn_on, text: "value > 150 mg", col: "--warn", dash: false, acts: lv => lv === 0, to: "WARNING" },
+  { name: "alarm_on", cond: v => v > TH.alarm_on, text: "value > 300 mg", col: "--alarm", dash: false, acts: lv => lv < 2, to: "ALARM" },
+  { name: "alarm_off", cond: v => v < TH.alarm_off, text: "value < 250 mg", col: "--alarm", dash: true, acts: lv => lv === 2, to: "WARNING or NORMAL" },
+  { name: "warn_off", cond: v => v < TH.warn_off, text: "value < 120 mg", col: "--warn", dash: true, acts: lv => lv >= 1, to: "NORMAL" }
+];
+const SPAN = 5000, HMAX = 120;
+const M = { t: 0, level: 0, run: [false, false, false, false], ms: [0, 0, 0, 0], hist: [], queue: [], manual: false,
+  log: [], lastChange: null, playing: !reduceMotion, speed: 0.25, carry: 0, last: 0, watch: null };
+
+function rest() { return Math.random() < 0.5 ? 5 : 6; }
+function nextValue() {
+  if (M.queue.length) return M.queue.shift();
+  return M.manual ? +$("drag").value : rest();
+}
+function feed(v) {
+  M.t += TH.dt;
+  for (let i = 0; i < 4; i++) {
+    if (TIMERS[i].cond(v)) {
+      if (M.run[i]) M.ms[i] += TH.dt; else { M.run[i] = true; M.ms[i] = 0; }
+    } else { M.run[i] = false; M.ms[i] = 0; }
+  }
+  const q = i => M.run[i] && M.ms[i] >= TH.qualify;
+  let next = M.level;
+  if (M.level < 2 && q(1)) next = 2;
+  else if (M.level === 0 && q(0)) next = 1;
+  else if (M.level === 2 && q(2)) next = q(3) ? 0 : 1;
+  else if (M.level === 1 && q(3)) next = 0;
+  if (next !== M.level) {
+    M.log.push(`level vib ${LV[M.level]}->${LV[next]} t=${M.t} value=${Math.round(v)}`);
+    if (M.log.length > 7) M.log.shift();
+    M.lastChange = { t: M.t, from: M.level, to: next };
+    if (M.watch) M.watch.changes++;
+    M.level = next;
+  }
+  M.hist.push({ t: M.t, v, level: M.level, ms: M.ms.map((m, i) => (M.run[i] ? m : null)) });
+  if (M.hist.length > HMAX) M.hist.shift();
+  if (M.watch && --M.watch.left === 0) { showReveal(); M.watch = null; }
+}
+
+/* ---------- scenarios ---------- */
+function rampValues() {
+  const out = [];
+  for (let k = 0; k < 40; k++) out.push(Math.round(5 + 375 * (k + 1) / 40));
+  for (let k = 0; k < 10; k++) out.push(380);
+  for (let k = 0; k < 40; k++) out.push(Math.round(380 - 375 * (k + 1) / 40));
+  return out;
+}
+function shakeValues() { const out = []; for (let k = 0; k < 20; k++) out.push(Math.round(500 + Math.random() * 470)); return out; }
+function runNow(extra) { /* paused or reduced motion: compute the scenario at once */
+  const n = M.queue.length + extra;
+  for (let k = 0; k < n; k++) feed(nextValue());
+  render();
+}
+function startScenario(vals) {
+  M.manual = false; M.queue = vals.slice(); modeText();
+  if (!M.playing) runNow(6);
+}
+
+/* ---------- tap: predict, then reveal ---------- */
+function predChosen() { const c = document.querySelector('input[name="tappred"]:checked'); return c ? c.value : null; }
+document.querySelectorAll('input[name="tappred"]').forEach(r => r.onchange = () => { $("b-tap").disabled = false; $("tap-hint").textContent = ""; });
+$("b-tap").onclick = () => {
+  const h = +$("tap-h").value;
+  M.watch = { before: M.level, changes: 0, left: 1 + 6, h };
+  startScenario([h]);
+};
+function showReveal() {
+  const w = M.watch, p = predChosen();
+  const said = { yes: "it changes", no: "it stays", unsure: "not sure" }[p] || "–";
+  const box = $("tap-reveal");
+  box.hidden = false;
+  box.innerHTML = `Your prediction: <b>${said}</b>.<br>Model, tap of ${w.h} mg: level before ${LV[w.before]}, level-change lines: <b>${w.changes}</b>.<br>Look at the bottom rows of the trace: which timers started, and how far did they get?`;
+}
+
+/* ---------- drawing ---------- */
+function render() { draw(); meters(); status(); chip(); $("log").textContent = M.log.length ? M.log.join("\n") : "(no level change yet)"; }
+function draw() {
+  const cv = $("sim"), dpr = window.devicePixelRatio || 1;
+  const W = cv.clientWidth || 860, H = cv.clientHeight || 420;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const g = cv.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  const fg = css("--fg"), mut = css("--muted"), line = css("--line"), acc = css("--accent"), mono = css("--mono");
+  const col = { warn: css("--warn"), alarm: css("--alarm"), warnSoft: css("--warn-soft"), alarmSoft: css("--alarm-soft"),
+    lv: [css("--ok"), css("--lv-warn"), css("--alarm")], bg: css("--bg") };
+  const x0 = 76, x1 = W - 10;
+  const X = t => x1 - (M.t - t) / SPAN * (x1 - x0);
+  /* lanes */
+  const sig = { y0: 14, y1: Math.round(H * 0.5), max: 500 };
+  const strip = { y0: sig.y1 + 14, y1: sig.y1 + 30 };
+  const tl0 = strip.y1 + 16, tlH = Math.floor((H - 30 - tl0) / 4);
+  const Ys = v => sig.y1 - Math.min(v, sig.max) / sig.max * (sig.y1 - sig.y0);
+  g.font = "11px " + mono; g.textBaseline = "middle";
+  /* hysteresis bands + grid */
+  g.fillStyle = col.warnSoft; g.fillRect(x0, Ys(TH.warn_on), x1 - x0, Ys(TH.warn_off) - Ys(TH.warn_on));
+  g.fillStyle = col.alarmSoft; g.fillRect(x0, Ys(TH.alarm_on), x1 - x0, Ys(TH.alarm_off) - Ys(TH.alarm_on));
+  g.textAlign = "right";
+  [0, 100, 200, 300, 400, 500].forEach(v => {
+    g.strokeStyle = line; g.lineWidth = 1; g.beginPath(); g.moveTo(x0, Ys(v)); g.lineTo(x1, Ys(v)); g.stroke();
+    g.fillStyle = mut; g.fillText(String(v), x0 - 8, Ys(v));
+  });
+  g.textAlign = "left"; g.fillStyle = mut; g.fillText("mg", 8, sig.y0 + 2);
+  /* window bars */
+  const vis = M.hist.filter(h => h.t > M.t - SPAN);
+  vis.forEach(h => {
+    const xa = Math.max(x0, X(h.t - TH.dt)), xb = X(h.t);
+    const y = Ys(h.v);
+    g.fillStyle = acc; g.globalAlpha = .28; g.fillRect(xa, y, xb - xa, sig.y1 - y); g.globalAlpha = 1;
+    g.strokeStyle = acc; g.lineWidth = 2; g.beginPath(); g.moveTo(xa, y); g.lineTo(xb, y); g.stroke();
+    if (h.v > sig.max) { g.fillStyle = acc; g.beginPath(); const xm = (xa + xb) / 2; g.moveTo(xm - 4, sig.y0 + 7); g.lineTo(xm, sig.y0); g.lineTo(xm + 4, sig.y0 + 7); g.fill(); }
+  });
+  /* threshold lines and labels: on-labels above their line, off-labels below */
+  const thl = [["alarm_on", TH.alarm_on, col.alarm, false, -1], ["alarm_off", TH.alarm_off, col.alarm, true, 1],
+               ["warn_on", TH.warn_on, col.warn, false, -1], ["warn_off", TH.warn_off, col.warn, true, 1]];
+  thl.forEach(([n, v, c, dash, side]) => {
+    g.strokeStyle = c; g.lineWidth = 2; g.setLineDash(dash ? [7, 4] : []);
+    g.beginPath(); g.moveTo(x0, Ys(v)); g.lineTo(x1, Ys(v)); g.stroke(); g.setLineDash([]);
+    const label = `${n} ${v}`, tw = g.measureText(label).width, ly = Ys(v) + side * 9;
+    g.fillStyle = col.bg; g.globalAlpha = .85; g.fillRect(x1 - tw - 8, ly - 7, tw + 6, 14); g.globalAlpha = 1;
+    g.fillStyle = c; g.textAlign = "right"; g.fillText(label, x1 - 5, ly);
+  });
+  /* level strip */
+  g.textAlign = "right"; g.fillStyle = mut; g.fillText("level", x0 - 8, (strip.y0 + strip.y1) / 2);
+  g.strokeStyle = line; g.strokeRect(x0, strip.y0, x1 - x0, strip.y1 - strip.y0);
+  vis.forEach(h => { const xa = Math.max(x0, X(h.t - TH.dt)), xb = X(h.t); g.fillStyle = col.lv[h.level]; g.fillRect(xa, strip.y0, xb - xa + .5, strip.y1 - strip.y0); });
+  /* level-change marks */
+  for (let k = 1; k < vis.length; k++) if (vis[k].level !== vis[k - 1].level) {
+    const x = X(vis[k].t - TH.dt);
+    g.strokeStyle = fg; g.lineWidth = 1.5; g.beginPath(); g.moveTo(x, strip.y0 - 5); g.lineTo(x, strip.y1 + 3); g.stroke();
+  }
+  /* timer rows */
+  TIMERS.forEach((tm, i) => {
+    const y0 = tl0 + i * tlH + 3, y1 = tl0 + (i + 1) * tlH - 3, c = css(tm.col);
+    const Yt = ms => y1 - Math.min(ms, 250) / 250 * (y1 - y0 - 4);
+    g.strokeStyle = line; g.lineWidth = 1; g.beginPath(); g.moveTo(x0, y1); g.lineTo(x1, y1); g.stroke();
+    g.setLineDash([3, 3]); g.beginPath(); g.moveTo(x0, Yt(200)); g.lineTo(x1, Yt(200)); g.stroke(); g.setLineDash([]);
+    g.fillStyle = c; g.textAlign = "right"; g.fillText(tm.name, x0 - 8, (y0 + y1) / 2);
+    vis.forEach(h => {
+      const m = h.ms[i]; if (m === null) return;
+      const xa = Math.max(x0, X(h.t - TH.dt)) + .5, xb = X(h.t) - .5;
+      g.fillStyle = c; g.globalAlpha = .35; g.fillRect(xa, Yt(m), xb - xa, y1 - Yt(m)); g.globalAlpha = 1;
+      g.fillRect(xa, y1 - 3, xb - xa, 3); /* running marker, visible even at 0 ms */
+      g.fillRect(xa, Yt(m) - 1, xb - xa, 2);
+    });
+  });
+  g.fillStyle = mut; g.textAlign = "left"; g.fillText("200 ms", x0 + 4, Math.round(tl0 + tlH - 3 - (tlH - 10) * 0.8) - 7);
+  /* time axis */
+  g.textAlign = "center"; g.textBaseline = "top"; g.fillStyle = mut;
+  for (let s = 0; s <= 5; s++) { const x = X(M.t - s * 1000); g.fillText(s === 0 ? "now" : "−" + s + " s", Math.min(x1 - 12, Math.max(x0 + 10, x)), H - 20); }
+}
+function meters() {
+  $("meters").innerHTML = TIMERS.map((tm, i) => {
+    const acts = tm.acts(M.level), run = M.run[i], m = M.ms[i];
+    const pct = run ? Math.min(100, m / TH.qualify * 100) : 0;
+    return `<div class="meter${run ? " run" : ""}${acts ? " acts" : ""}">
+      <div class="hd"><b style="color:var(${tm.col})">${tm.name}</b><span class="cond">${tm.text}</span></div>
+      <div class="track"><div class="fill" style="width:${pct}%;background:var(${tm.col})"></div></div>
+      <div class="hd"><span class="st">${run ? "running · " + m + " of 200 ms" : "idle"}</span>${acts ? `<span class="act">can change ${LV[M.level]}</span>` : ""}</div>
+    </div>`;
+  }).join("");
+}
+function status() {
+  const h = M.hist[M.hist.length - 1]; if (!h) return;
+  let msg;
+  if (M.lastChange && M.lastChange.t === M.t) msg = `t=${M.t}: the level changed from ${LV[M.lastChange.from]} to ${LV[M.lastChange.to]}.`;
+  else {
+    const live = TIMERS.map((tm, i) => ({ tm, i })).filter(o => o.tm.acts(M.level) && M.run[o.i]);
+    if (live.length) msg = `Value ${Math.round(h.v)} mg. ` + live.map(o => `${o.tm.name} timer at ${M.ms[o.i]} of 200 ms (then: ${o.tm.to})`).join("; ") + ".";
+    else msg = `Value ${Math.round(h.v)} mg. Level holds at ${LV[M.level]}: no timer that could change it is running.`;
+  }
+  $("status").textContent = msg;
+}
+function chip() { const c = $("chip"); c.className = "levelchip lv" + M.level; $("chip-t").textContent = LV[M.level]; }
+function modeText() { $("mode-v").textContent = M.manual ? "(in use)" : "(not in use: rest)"; $("drag-v").textContent = $("drag").value + " mg"; }
+
+/* ---------- loop and controls ---------- */
+function frame(ts) {
+  if (M.playing) {
+    const dt = Math.min(100, ts - (M.last || ts));
+    M.carry += dt * M.speed;
+    let any = false;
+    while (M.carry >= TH.dt) { M.carry -= TH.dt; feed(nextValue()); any = true; }
+    if (any) render();
+  }
+  M.last = ts;
+  requestAnimationFrame(frame);
+}
+$("b-shake").onclick = () => startScenario(shakeValues());
+$("b-ramp").onclick = () => startScenario(rampValues());
+$("drag").oninput = () => { M.manual = true; M.queue = []; modeText(); };
+$("b-release").onclick = () => { M.manual = false; modeText(); };
+$("b-play").onclick = () => { M.playing = !M.playing; $("b-play").textContent = M.playing ? "Pause" : "Play"; };
+$("b-step").onclick = () => { feed(nextValue()); render(); };
+function setSpeed(s, id) { M.speed = s; ["sp-1", "sp-4"].forEach(b => $(b).setAttribute("aria-pressed", String(b === id))); }
+$("sp-1").onclick = () => setSpeed(1, "sp-1");
+$("sp-4").onclick = () => setSpeed(0.25, "sp-4");
+$("b-play").textContent = M.playing ? "Pause" : "Play";
+window.addEventListener("resize", draw);
+
+/* pre-run: rest, the slow ramp, rest, so the first frame already shows the mechanism */
+for (let k = 0; k < 5; k++) feed(rest());
+M.queue = rampValues();
+while (M.queue.length) feed(nextValue());
+for (let k = 0; k < 5; k++) feed(rest());
+modeText();
+render();
+requestAnimationFrame(frame);
+</script>

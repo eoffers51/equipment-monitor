@@ -19,9 +19,11 @@ add_executable(host_test
     test_main.c
     test_bmp280_calc.c
     test_analysis.c
+    test_threshold.c
     "${UNITY_DIR}/unity.c"
     "${COMPONENTS_DIR}/bmp280_calc/bmp280_calc.c"
-    "${COMPONENTS_DIR}/analysis/analysis.c")
+    "${COMPONENTS_DIR}/analysis/analysis.c"
+    "${COMPONENTS_DIR}/analysis/threshold.c")
 
 # No fakes/ folder: the logic components include only standard C headers, so there is nothing
 # from ESP-IDF to fake. If one ever needs a fake, that is a sign it broke the ADR-006 rule.
