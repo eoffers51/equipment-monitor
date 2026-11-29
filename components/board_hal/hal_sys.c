@@ -1,5 +1,6 @@
 #include "hal_sys.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 
 #include "esp_idf_version.h"
@@ -37,6 +38,23 @@ const char *hal_sys_reset_reason_name(int code)
     const size_t index = (size_t)code;
     const char *name = (index < RESET_NAME_COUNT) ? RESET_NAMES[index] : NULL;
     return (name != NULL) ? name : "UNKNOWN";
+}
+
+bool hal_sys_reset_was_fault(int code)
+{
+    /* A switch on the enum constants, not on the numbers 4..15: if Espressif ever renumbers the enum,
+     * this stays right. Every case is a reset the firmware did not choose. */
+    switch (code) {
+    case ESP_RST_PANIC:      /* 4: abort() or a CPU exception (our T14 crash test) */
+    case ESP_RST_INT_WDT:    /* 5: interrupt watchdog (a hang with interrupts off) */
+    case ESP_RST_TASK_WDT:   /* 6: task watchdog (our T14 hang test) */
+    case ESP_RST_WDT:        /* 7: other watchdogs (RTC WDT, the last safety net) */
+    case ESP_RST_BROWNOUT:   /* 9: supply dropped too low */
+    case ESP_RST_CPU_LOCKUP: /* 15: double exception */
+        return true;
+    default:
+        return false;
+    }
 }
 
 hal_reset_reason_t hal_sys_reset_reason(void)

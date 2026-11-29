@@ -45,6 +45,11 @@ A 1 s timeout is short for a system that also light-sleeps; it is acceptable bec
 - `hal_wdt_*` wraps `esp_task_wdt_*` so no task file includes `esp_task_wdt.h`.
 
 ## Action Items
-1. [ ] T14: Kconfig, subscriptions, feed-on-success in both tasks, ISR hook → RTC culprit struct, boot-time RESET entry with culprit, red flash code in `indicator`.
-2. [ ] T14: three tests — chord 3 s (TASK_WDT, culprit `control`), chord 6 s (PANIC), INT wire pulled (TASK_WDT, culprit `sampler`).
-3. [ ] T17: 10-minute soak with zero false triggers.
+1. [x] T14 (2026-11-29): Kconfig, subscriptions, feed-on-success in both tasks, ISR hook → RTC culprit struct, boot-time RESET entry with culprit, red flash code in `indicator`.
+2. [x] T14 (2026-11-29): three tests — chord 3 s (TASK_WDT, culprit `control`), chord 6 s (PANIC), INT wire pulled (TASK_WDT, culprit `sampler`).
+3. [ ] T17: 10-minute soak with zero false triggers (a first 10.6-min soak in T14 had 0 triggers).
+
+## Amendment 2026-11-29 (T14)
+- No `hal_wdt_init()`: IDF's own init (`CONFIG_ESP_TASK_WDT_INIT=y`) already applies the Kconfig values; `hal_wdt_subscribe_self()` (no name, the TWDT uses the task name) and `hal_wdt_feed()` only.
+- The ISR hook runs from flash: the TWDT interrupt is allocated with flags 0 (`task_wdt_impl_timergroup.c:117`, v6.1.1), so no `IRAM_ATTR`. The culprit is the task names only, comma-joined; the RESET record's aux holds them as bits (sampler 0x1, control 0x2, other 0x8000).
+- The flash-code list lives in `hal_sys_reset_was_fault()`, next to the reset-name table.

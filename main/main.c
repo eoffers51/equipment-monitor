@@ -47,6 +47,7 @@
 #include <inttypes.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -102,6 +103,34 @@ static uint32_t tick_ms(void)
     return (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
 }
 
+/* T14: "sampler,control" -> APP_CULPRIT_BIT_SAMPLER | APP_CULPRIT_BIT_CONTROL. The text is cut in place
+ * at each ',' (it is our own copy). An unknown name sets APP_CULPRIT_BIT_OTHER, so a culprit is never
+ * silently lost from the record even if it is a task added later. */
+static uint16_t culprit_bits(char *names)
+{
+    uint16_t bits = 0U;
+    char *p = names;
+    while (*p != '\0') {
+        char *comma = strchr(p, ',');
+        if (comma != NULL) {
+            *comma = '\0';
+        }
+        if (strcmp(p, APP_SAMPLER_TASK_NAME) == 0) {
+            bits |= APP_CULPRIT_BIT_SAMPLER;
+        } else if (strcmp(p, APP_CONTROL_TASK_NAME) == 0) {
+            bits |= APP_CULPRIT_BIT_CONTROL;
+        } else {
+            bits |= APP_CULPRIT_BIT_OTHER;
+        }
+        if (comma == NULL) {
+            break;
+        }
+        *comma = ','; /* put it back: the log line below prints the whole text */
+        p = comma + 1;
+    }
+    return bits;
+}
+
 /* §6: open the log that survived the reset (or start it fresh), then make the reset reason its first
  * entry of this boot. Runs before any task that could add events, so nothing else writes yet. */
 static void blackbox_start(const hal_reset_reason_t *reset)
@@ -121,14 +150,19 @@ static void blackbox_start(const hal_reset_reason_t *reset)
      * (0x5000xxxx = RTC slow memory). */
     ESP_LOGI(TAG_BLACKBOX, "size=%u of %u bytes at %p", (unsigned)sizeof(blackbox_store_t), (unsigned)len, buf);
 
-    /* T14 fills the culprit struct from the watchdog ISR. Taking it now clears it, so it is reported
-     * once. Until T14 maps the name to a number, aux stays 0 and the name only goes to the log. */
+    /* T14: the watchdog ISR hook (hal_wdt.c) left the names of the hung tasks in RTC RAM. Taking it
+     * now clears it, so it is reported once. The record keeps them as bits in aux, the log as text. */
     char culprit[HAL_RTCMEM_CULPRIT_MAX + 1];
     const bool has_culprit = hal_rtcmem_culprit_take(culprit, sizeof(culprit));
+    const uint16_t aux = has_culprit ? culprit_bits(culprit) : 0U;
 
-    blackbox_add(&s_bb, BB_EV_RESET, (uint8_t)reset->code, 0U, tick_ms());
-    ESP_LOGI(TAG_BLACKBOX, "+ RESET %d (%s)%s%s", reset->code, reset->name, has_culprit ? " culprit=" : "",
-             has_culprit ? culprit : "");
+    blackbox_add(&s_bb, BB_EV_RESET, (uint8_t)reset->code, aux, tick_ms());
+    if (has_culprit) {
+        ESP_LOGI(TAG_BLACKBOX, "+ RESET %d (%s) culprit=%s aux=0x%04x", reset->code, reset->name, culprit,
+                 (unsigned)aux);
+    } else {
+        ESP_LOGI(TAG_BLACKBOX, "+ RESET %d (%s)", reset->code, reset->name);
+    }
 }
 
 /* Return true once `*next_us` has passed, and move it one period on. The new deadline is the

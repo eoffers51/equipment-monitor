@@ -1,0 +1,574 @@
+<title>T14 Task Watchdog</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: one reading column, same look as T06-T13; ideas -> done when -> watchdog simulator -> fault path -> chord + prediction -> flash code -> plan -> your turn */
+:root {
+  --bg: #f3f5f8; --panel: #ffffff; --fg: #18202b; --muted: #5a6676; --line: #d5dbe4;
+  --accent: #1f4fa8; --accent-soft: #e3ebf8; --hot: #b45a00; --hot-soft: #fbeedd; --ok: #1d7a46; --ok-soft: #e1f2e8;
+  --bus: #6b3fa0; --bus-soft: #efe6f8; --alarm: #b3261e; --alarm-soft: #fbe4e2; --led-off: #e6d6d4; --warn: #b38600;
+  --display: "Space Grotesk", "Segoe UI", sans-serif; --body: "IBM Plex Sans", "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0f141b; --panel: #171e28; --fg: #e3e8ef; --muted: #96a2b3; --line: #2b3646;
+  --accent: #7ea6ef; --accent-soft: #1c2a43; --hot: #f0a04b; --hot-soft: #3a2a17; --ok: #5cc98a; --ok-soft: #173326;
+  --bus: #b892ec; --bus-soft: #2c2140; --alarm: #ff8a80; --alarm-soft: #3d1e1c; --led-off: #3a2624; --warn: #e8c14a; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #0f141b; --panel: #171e28; --fg: #e3e8ef; --muted: #96a2b3; --line: #2b3646;
+  --accent: #7ea6ef; --accent-soft: #1c2a43; --hot: #f0a04b; --hot-soft: #3a2a17; --ok: #5cc98a; --ok-soft: #173326;
+  --bus: #b892ec; --bus-soft: #2c2140; --alarm: #ff8a80; --alarm-soft: #3d1e1c; --led-off: #3a2624; --warn: #e8c14a; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font: 16px/1.55 var(--body); }
+.wrap { max-width: 920px; margin: 0 auto; padding-block: 32px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 28px; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; }
+h1 { font-size: 2rem; } h2 { font-size: 1.35rem; } h3 { font-size: 1.05rem; }
+p { margin: 0; max-width: 68ch; }
+ul, ol { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 6px; }
+.eyebrow { font: 600 .75rem var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 22px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+code, .mono { font-family: var(--mono); font-size: .92em; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; font-variant-numeric: tabular-nums; width: 100%; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: .8rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+td code { white-space: nowrap; }
+.note { color: var(--muted); font-size: .9rem; }
+.concepts { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.concept { border: 1px solid var(--line); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.concept b { font-family: var(--display); font-size: 1.02rem; }
+.done ul { padding-left: 1.6em; }
+.done li { list-style: none; position: relative; }
+.done li::before { content: ""; position: absolute; left: -1.5em; top: .3em; width: .9em; height: .9em; border: 2px solid var(--accent); border-radius: 3px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.btn { font: 500 .85rem var(--mono); border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 6px; padding: 6px 10px; cursor: pointer; }
+.btn.ev { border-color: var(--accent); color: var(--accent); }
+.btn.rs { border-color: var(--ok); color: var(--ok); }
+.btn.bad { border-color: var(--alarm); color: var(--alarm); }
+.btn[aria-pressed="true"] { background: var(--alarm-soft); }
+.btn:disabled { opacity: .45; cursor: default; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--hot); outline-offset: 2px; }
+label { font-size: .92rem; display: inline-flex; gap: 6px; align-items: center; }
+select { font: .88rem var(--mono); border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 6px; padding: 5px 8px; max-width: 100%; }
+.yes { color: var(--ok); font-weight: 600; } .no { color: var(--alarm); font-weight: 600; }
+.callout { border-left: 4px solid var(--bus); background: var(--bus-soft); border-radius: 6px; padding: 10px 14px; display: flex; flex-direction: column; gap: 4px; }
+.statusbar { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.stat > span { font: 600 .68rem var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.stat b { font: 600 1.02rem var(--mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.flag { display: inline-block; padding: 1px 8px; border-radius: 10px; font: 600 .8rem var(--mono); }
+.flag.on { background: var(--ok-soft); color: var(--ok); } .flag.off { background: var(--alarm-soft); color: var(--alarm); }
+.logbox { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: .76rem/1.6 var(--mono); min-height: 8em; max-height: 18em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.logbox .e { color: var(--alarm); } .logbox .h { color: var(--bus); font-weight: 600; } .logbox .b { color: var(--ok); font-weight: 600; } .logbox .s { color: var(--muted); }
+.predict { border: 2px solid var(--hot); background: var(--hot-soft); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.canvas-box { border: 1px solid var(--line); border-radius: 8px; background: var(--bg); overflow: hidden; }
+canvas { display: block; width: 100%; height: 300px; }
+.led { width: 26px; height: 26px; border-radius: 50%; background: var(--led-off); border: 2px solid var(--alarm); flex: none; transition: background .03s; }
+.led.lit { background: var(--alarm); box-shadow: 0 0 14px var(--alarm); }
+.ledrow { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+svg { display: block; max-width: 100%; height: auto; }
+svg text { fill: var(--fg); font-family: var(--mono); font-size: 13px; }
+svg .mut { fill: var(--muted); } svg .sm { font-size: 11px; }
+svg .box { fill: var(--panel); stroke: var(--fg); stroke-width: 1.4; }
+svg .isr { fill: var(--alarm-soft); stroke: var(--alarm); stroke-width: 1.6; }
+svg .rtc { fill: var(--bus-soft); stroke: var(--bus); stroke-width: 2; }
+svg .boot { fill: var(--ok-soft); stroke: var(--ok); stroke-width: 1.6; }
+svg .flow { stroke: var(--fg); stroke-width: 1.4; fill: none; }
+svg .ah { fill: var(--fg); }
+svg .lane { fill: none; stroke: var(--line); stroke-width: 1; }
+figure { margin: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+figcaption { color: var(--muted); font-size: .9rem; }
+.formula { font-family: var(--mono); font-size: .84rem; border-left: 3px solid var(--accent); padding: 6px 12px; display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; }
+input[type="range"] { width: min(360px, 100%); accent-color: var(--accent); }
+.turn { border: 2px dashed var(--accent); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<div class="wrap">
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="eyebrow">Equipment Health Monitor · Phase 6 · T14</span>
+  <h1>Task watchdog and the reset-cause code</h1>
+  <p>If a task stops doing its work, a hardware timer notices within 1 s. It names the task, stores the name in RTC RAM, and reboots the chip. The new boot writes <code>RESET 6 (TASK_WDT) culprit=control</code> as the first black-box line, and the red LED blinks the reason number. This page lets you break the firmware on purpose and watch each step slowly.</p>
+</header>
+
+<section>
+  <h2>Three new ideas</h2>
+  <div class="concepts">
+    <div class="concept"><b>Task watchdog (TWDT)</b><span>A hardware timer that subscribed tasks must "feed" (reset) again and again. If it is not fed for 1 s, it fires an interrupt.</span></div>
+    <div class="concept"><b>One timer, many tasks</b><span>The timer restarts only when <b>every</b> subscribed task has fed since the last restart. One silent task is enough to let it run out.</span></div>
+    <div class="concept"><b>Reset reason</b><span>After any reset, <code>esp_reset_reason()</code> tells the new boot why the chip restarted, as a number (6 = task watchdog).</span></div>
+  </div>
+</section>
+
+<section class="done">
+  <h2>Done when</h2>
+  <ul>
+    <li>Chord ≈ 4 s, then release: within ≤ 1.0 s the log shows <code>Task watchdog got triggered</code> naming <code>control</code>, the chip reboots, the first black-box entry is <code>RESET 6 (TASK_WDT) culprit=control</code>, and you count <b>6</b> red flashes.</li>
+    <li>Chord ≈ 7 s: abort / <code>Guru Meditation Error</code> backtrace, then <code>RESET 4 (PANIC)</code> and <b>4</b> red flashes.</li>
+    <li>INT wire pulled ≥ 1 s: <code>RESET 6 (TASK_WDT) culprit=sampler</code> after the reboot; with the wire back, the device runs normally.</li>
+    <li>10 minutes of normal use (active, button presses, alarms): zero watchdog triggers, the stats line keeps <code>lost=0</code>.</li>
+    <li>Power-on, RST and <code>esp_restart()</code> give <b>no</b> flashes.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>1. Simulator: two tasks, one watchdog</h2>
+  <p>The <b>sampler</b> (core 1) feeds after each good 1 kHz sample. The <b>control task</b> (core 0) feeds once per 10 ms loop. Both are subscribed. The timer line in the middle is the real hardware counter: it drops to 0 only when both tasks have fed. Time runs slower than real life so you can see it.</p>
+  <div class="row">
+    <button class="btn bad" id="b-hang">Hang control: <code>while (1) {}</code>, interrupts on</button>
+    <button class="btn bad" id="b-crit">Hang control inside a critical section</button>
+    <button class="btn bad" id="b-int" aria-pressed="false">Pull the INT wire</button>
+    <button class="btn bad" id="b-crash">Crash: <code>abort()</code></button>
+  </div>
+  <div class="row">
+    <label><input type="checkbox" id="feedevery"> sampler feeds every loop (also after a recovery read), not only after a good sample</label>
+  </div>
+  <div class="row">
+    <label>Speed <select id="speed"><option value="0.1">0.1× (1 s = 10 s)</option><option value="0.25" selected>0.25× (1 s = 4 s)</option><option value="1">1× (real time)</option></select></label>
+    <button class="btn" id="b-pause">Pause</button>
+    <button class="btn rs" id="b-reset">Start again (power-on)</button>
+  </div>
+  <div class="canvas-box"><canvas id="cv" aria-label="Feed marks of both tasks, the task watchdog counter and the interrupt watchdog counter over the last 2.5 seconds"></canvas></div>
+  <div class="statusbar">
+    <div class="stat"><span>sim time</span><b id="s-t">0 ms</b></div>
+    <div class="stat"><span>control fed this round</span><b id="s-cf">-</b></div>
+    <div class="stat"><span>sampler fed this round</span><b id="s-sf">-</b></div>
+    <div class="stat"><span>TWDT timer</span><b id="s-tw">0 / 1000 ms</b></div>
+    <div class="stat"><span>IWDT core 0</span><b id="s-iw">0 / 300 ms</b></div>
+    <div class="stat"><span>last fault to fire</span><b id="s-dt">-</b></div>
+  </div>
+  <div class="ledrow">
+    <div class="led" id="simled" aria-label="red LED"></div>
+    <span class="note" id="simled-t">Red LED (after the reboot it shows the reset-cause code in real time)</span>
+  </div>
+  <h3>Serial log</h3>
+  <div class="logbox" id="log" aria-live="polite"></div>
+  <p class="note">The INT wire stays pulled across a reboot, as on the bench. Plug it back to stop the reboots. Lines and their order follow <code>task_wdt.c:475-510</code> and <code>:783-822</code> in your v6.1.1 tree. Purple lines are your code (the hook). <code>0x…</code> stands for real addresses. The "Tasks currently running" names depend on what runs at that moment; the simulator guesses. Interrupt watchdog: <code>CONFIG_ESP_INT_WDT_TIMEOUT_MS=300</code> in your current <code>sdkconfig</code>.</p>
+</section>
+
+<section>
+  <h2>2. The fault path, step by step</h2>
+  <figure>
+    <div class="scroll">
+    <svg viewBox="0 0 860 380" role="img" aria-label="Fault path: the TWDT interrupt prints the names, calls the user hook, which copies the name into the RTC culprit struct; then panic and reboot; the next boot reads the reset reason and takes the culprit into the first black-box record and starts the flash code">
+      <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="ah"/></marker></defs>
+      <text x="20" y="22" class="mut">OLD BOOT, inside the TWDT interrupt (core 0)</text>
+      <text x="470" y="22" class="mut">NEXT BOOT, app_main before any task</text>
+      <rect class="isr" x="20" y="36" width="360" height="50" rx="6"/><text x="34" y="58">task_wdt_isr()</text><text x="34" y="76" class="mut sm">prints "Task watchdog got triggered" + names</text>
+      <rect class="isr" x="20" y="110" width="360" height="50" rx="6"/><text x="34" y="132">esp_task_wdt_isr_user_handler()</text><text x="34" y="150" class="mut sm">weak symbol: your hal_wdt.c defines it</text>
+      <rect class="isr" x="20" y="184" width="360" height="50" rx="6"/><text x="34" y="206">esp_task_wdt_print_triggered_tasks(fn,..)</text><text x="34" y="224" class="mut sm">calls fn once per text piece (table below)</text>
+      <rect class="isr" x="20" y="258" width="360" height="50" rx="6"/><text x="34" y="280">panic: backtrace, "Rebooting..."</text><text x="34" y="298" class="mut sm">hint = ESP_RST_TASK_WDT, chip resets</text>
+      <rect class="rtc" x="250" y="330" width="360" height="42" rx="6"/><text x="264" y="350">RTC culprit struct (hal_rtcmem)</text><text x="264" y="366" class="mut sm">"control", survives the software reset</text>
+      <rect class="boot" x="470" y="36" width="370" height="50" rx="6"/><text x="484" y="58">esp_reset_reason() → 6</text><text x="484" y="76" class="mut sm">hal_sys: code + name "TASK_WDT"</text>
+      <rect class="boot" x="470" y="110" width="370" height="50" rx="6"/><text x="484" y="132">hal_rtcmem_culprit_take()</text><text x="484" y="150" class="mut sm">copies "control", then clears the struct</text>
+      <rect class="boot" x="470" y="184" width="370" height="50" rx="6"/><text x="484" y="206">blackbox_add(RESET, 6, aux)</text><text x="484" y="224" class="mut sm">first entry: RESET 6 (TASK_WDT) culprit=control</text>
+      <rect class="boot" x="470" y="258" width="370" height="50" rx="6"/><text x="484" y="280">indicator_start_reset_code(6)</text><text x="484" y="298" class="mut sm">red: 6 flashes, once (section 4)</text>
+      <path class="flow" d="M200,86 L200,110" marker-end="url(#ar)"/>
+      <path class="flow" d="M200,160 L200,184" marker-end="url(#ar)"/>
+      <path class="flow" d="M200,234 L200,258" marker-end="url(#ar)"/>
+      <path class="flow" d="M380,209 C420,209 400,300 400,330" marker-end="url(#ar)"/><text x="406" y="300" class="sm">copies name</text>
+      <path class="flow" d="M380,283 C425,283 425,61 470,61" marker-end="url(#ar)" stroke-dasharray="5 4"/><text x="388" y="248" class="sm">reset</text>
+      <path class="flow" d="M560,330 C560,300 440,160 470,138" marker-end="url(#ar)"/><text x="508" y="320" class="sm">read at boot</text>
+      <path class="flow" d="M655,86 L655,110" marker-end="url(#ar)"/>
+      <path class="flow" d="M655,160 L655,184" marker-end="url(#ar)"/>
+      <path class="flow" d="M655,234 L655,258" marker-end="url(#ar)"/>
+    </svg>
+    </div>
+    <figcaption>Red boxes run inside an interrupt of the dying firmware. Green boxes run at the next boot. Only the purple struct carries information across the reset (plus the reset reason, which the chip keeps itself).</figcaption>
+  </figure>
+  <h3>What your message handler receives</h3>
+  <p><code>esp_task_wdt_print_triggered_tasks(fn, opaque, NULL)</code> does not give you one string. It calls <code>fn(opaque, piece)</code> several times, in this order (<code>task_wdt.c:790-819</code>):</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Call</th><th><code>piece</code></th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td><code>"Task watchdog got triggered. The following tasks/users did not reset the watchdog in time:"</code></td></tr>
+      <tr><td>2, 5, …</td><td><code>"\n - "</code></td></tr>
+      <tr><td>3, 6, …</td><td>the task name, e.g. <code>"control"</code></td></tr>
+      <tr><td>4, 7, …</td><td><code>" (CPU 0)"</code>, <code>" (CPU 1)"</code> or <code>" (CPU 0/1)"</code></td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">The header says: "same limitations as the interrupt function, do not use ESP_LOGx inside" (<code>esp_task_wdt.h:178</code>). Your culprit struct holds at most 43 characters (<code>HAL_RTCMEM_CULPRIT_MAX</code>). Which pieces do you keep?</p>
+</section>
+
+<section>
+  <h2>3. The two-button chord</h2>
+  <p>The decoder classifies the chord when the <b>first</b> button is released (ADR-005): ≥ 3000 ms gives <code>CHORD_HANG</code>, ≥ 6000 ms gives <code>CHORD_CRASH</code>, less gives nothing. While you hold, yellow lights from 3 s and red replaces it from 6 s, so you know when to let go.</p>
+  <div class="row">
+    <label for="hold">Hold both buttons for <b id="hold-v" class="mono">4.0 s</b></label>
+    <input type="range" id="hold" min="0" max="8" step="0.1" value="4">
+  </div>
+  <figure>
+    <div class="scroll"><svg id="chord-svg" viewBox="0 0 860 170" role="img" aria-label="Chord timeline for the chosen hold time"></svg></div>
+    <figcaption id="chord-cap">Time axis from the second button going down.</figcaption>
+  </figure>
+  <div class="row"><button class="btn ev" id="b-chord">Release now (send to the simulator)</button></div>
+  <div class="predict">
+    <b>Predict first</b>
+    <p>You hold the chord for 4 s and release. How long from the moment the hang starts until the reboot? And what is the first black-box line of the new boot? Write both down, then press Reveal.</p>
+    <div class="row"><button class="btn bad" id="b-reveal">Reveal (runs it in the simulator)</button></div>
+    <div id="reveal" hidden>
+      <p>The hang starts at the release, not at 3 s or 4 s. The timer counts from control's last feed, which was at most 10 ms before the hang. So the watchdog fires 990 to 1000 ms after the hang starts. The panic print and the reboot come on top of that; measure them on your bench. First line: <code>+ RESET 6 (TASK_WDT) culprit=control</code>, then 6 red flashes.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>4. The red flash code</h2>
+  <p>After a fault reset the red LED blinks <code>reason</code> times: 200 ms on, 300 ms off, then a 1 s pause, once. Then normal indication takes over. Other resets show nothing.</p>
+  <div class="row">
+    <label>Reset reason <select id="reason"></select></label>
+    <button class="btn ev" id="b-flash">Boot with this reason</button>
+  </div>
+  <div class="ledrow">
+    <div class="led" id="led2" aria-label="red LED"></div>
+    <span class="mono" id="led2-t">-</span>
+  </div>
+  <figure>
+    <div class="scroll"><svg id="flash-svg" viewBox="0 0 860 120" role="img" aria-label="Red LED level over time for the chosen reset reason"></svg></div>
+    <figcaption>Red LED level over time after boot. The orange line moves while the code plays.</figcaption>
+  </figure>
+  <div class="formula" id="flash-f"></div>
+  <div class="scroll"><table>
+    <thead><tr><th>Reset</th><th><code>esp_reset_reason()</code></th><th>Flashes</th><th>Black box kept?</th></tr></thead>
+    <tbody>
+      <tr><td>USB plugged in (power-on)</td><td>1 POWERON</td><td>none</td><td class="no">no, starts fresh</td></tr>
+      <tr><td>RST button (EN low)</td><td>1 POWERON on this board (T13)</td><td>none</td><td class="no">no (measured in T13)</td></tr>
+      <tr><td><code>esp_restart()</code> (MODE hold &gt; 2 s)</td><td>3 SW</td><td>none</td><td class="yes">yes</td></tr>
+      <tr><td>Chord ≥ 6 s: <code>abort()</code></td><td>4 PANIC</td><td>4</td><td class="yes">yes</td></tr>
+      <tr><td>Hang with interrupts off</td><td>5 INT_WDT</td><td>5</td><td class="yes">yes</td></tr>
+      <tr><td>Chord 3-6 s: hang, or INT wire pulled</td><td>6 TASK_WDT</td><td>6</td><td class="yes">yes</td></tr>
+      <tr><td>Wake from deep sleep (T16)</td><td>8 DEEPSLEEP</td><td>none</td><td class="yes">yes</td></tr>
+    </tbody>
+  </table></div>
+  <div class="callout">
+    <b>Board note</b>
+    <span>On this YD-ESP32-S3, pulling EN low (RST button, or a flash) loses RTC RAM, so the black box and the culprit struct are gone. Only software resets (panic, watchdog, <code>esp_restart()</code>) keep them. So for each fault test, make sure the log is valid first: after a flash, do one <code>esp_restart()</code> and check that the boot says <code>RESTORED</code>.</span>
+  </div>
+  <p class="note">Enum values from <code>esp_system.h:25-40</code>. The fault set {4, 5, 6, 7, 9, 15} is from TASKS.md T14 step 4. Timing matches <code>indicator.c:36-51</code>.</p>
+</section>
+
+<section>
+  <h2>5. Plan: checkpoints</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>#</th><th>Do</th><th>You should see</th><th>Likely failure</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td><code>sdkconfig.defaults</code>: timeout 1 s, panic on, idle checks off; delete <code>sdkconfig</code>, rebuild</td><td><code>grep TASK_WDT sdkconfig</code> shows the new values</td><td>Old <code>sdkconfig</code> kept: still 5 s, no panic</td></tr>
+      <tr><td>2</td><td><code>hal_wdt_subscribe_self()</code> in sampler + control; feed rules</td><td>Minutes of normal running, no trigger</td><td>A feed placed before the work instead of after it</td></tr>
+      <tr><td>3</td><td>Hook in <code>hal_wdt.c</code> → message handler → <code>hal_rtcmem_culprit_set()</code></td><td>Boot line <code>culprit=control</code></td><td>Logging inside the hook; culprit text too long or full of the caption</td></tr>
+      <tr><td>4</td><td><code>apply()</code>: SIMULATE_HANG / SIMULATE_CRASH; start the flash code at boot</td><td>6 / 4 flashes after the tests</td><td>Flash code started for POWERON or SW too</td></tr>
+      <tr><td>5</td><td>Bench: chord ≈ 4 s, chord ≈ 7 s, INT wire pulled 3 s</td><td>The Done-when list above</td><td>Testing right after a flash: log is FRESH, so check RESTORED first</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="turn">
+  <h2>Your turn (control questions, for the end of the project)</h2>
+  <ul>
+    <li>CQ1: Run both hang buttons in the simulator. Which counter rose each time, and which reset reason came out? What does the core 0 tick need in order to run?</li>
+    <li>CQ2: Pull the INT wire with the "feeds every loop" box off, then on. What did the TWDT timer do in each case? Then ask yourself: when could a healthy sampler go 1 s without a good sample?</li>
+    <li>CQ3: Follow the red and green boxes in section 2. In which context does the hook run? What does the T13 black box expect from whoever calls <code>blackbox_add()</code>?</li>
+    <li>CQ4: If the idle tasks were subscribed too, which names would the "did not reset" list show for the control hang? What does it mean when an idle task cannot feed?</li>
+  </ul>
+</section>
+
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  /*MODEL-START*/
+  var TWDT_MS = 1000, IWDT_MS = 300, CTL_PERIOD = 10, REC_TIMEOUT = 100, KEEP_MS = 3000;
+  function simNew() {
+    return { t: 0, intPulled: false, feedEvery: false, hang: null, hangAt: -1, faultAt: -1, waitStart: 0,
+      ent: { sampler: { has: false, last: 0 }, control: { has: false, last: 0 } },
+      timer: 0, iwdt: 0, fired: null, ev: [], hist: [] };
+  }
+  /* esp_task_wdt_reset(): mark this entry; when every entry is marked, restart the hardware timer
+     and clear all marks (task_wdt.c:193-215). */
+  function feed(s, name) {
+    var e = s.ent[name]; e.has = true; e.last = s.t; s.ev.push([s.t, name, "feed"]);
+    if (s.ent.sampler.has && s.ent.control.has) { s.timer = 0; s.ent.sampler.has = false; s.ent.control.has = false; }
+  }
+  function simStep(s) {
+    if (s.fired) return;
+    s.t++; s.timer++;
+    /* sampler, core 1: one good sample per ms while INT edges come; else a recovery read every 100 ms */
+    if (!s.intPulled) { s.waitStart = s.t; feed(s, "sampler"); }
+    else if (s.t - s.waitStart >= REC_TIMEOUT) {
+      s.waitStart = s.t; s.ev.push([s.t, "sampler", "rec"]);
+      if (s.feedEvery) feed(s, "sampler");
+    }
+    /* control, core 0: one feed per 10 ms loop unless hung */
+    if (s.hang === null && s.t % CTL_PERIOD === 0) feed(s, "control");
+    /* interrupts off on core 0: its tick stops, nothing feeds the interrupt watchdog */
+    if (s.hang === "crit") s.iwdt++; else s.iwdt = 0;
+    s.hist.push([s.t, s.timer, s.iwdt]);
+    while (s.ev.length && s.ev[0][0] < s.t - KEEP_MS) s.ev.shift();
+    while (s.hist.length && s.hist[0][0] < s.t - KEEP_MS) s.hist.shift();
+    if (s.iwdt >= IWDT_MS) { s.fired = { kind: "IWDT", t: s.t }; return; }
+    /* the TWDT interrupt runs on core 0: it cannot run while core 0 has interrupts off */
+    if (s.timer >= TWDT_MS && s.hang !== "crit") {
+      var c = [];
+      if (!s.ent.sampler.has) c.push("sampler");
+      if (!s.ent.control.has) c.push("control");
+      s.fired = { kind: "TWDT", t: s.t, culprits: c };
+    }
+  }
+  function flashOn(n, age) { /* indicator.c: flash k on during [k*500, k*500+200) */
+    return age < n * 500 && (age % 500) < 200;
+  }
+  /*MODEL-END*/
+
+  var REASONS = { 1: "POWERON", 2: "EXT", 3: "SW", 4: "PANIC", 5: "INT_WDT", 6: "TASK_WDT", 7: "WDT", 8: "DEEPSLEEP", 9: "BROWNOUT", 15: "CPU_LOCKUP" };
+  var FAULT = { 4: 1, 5: 1, 6: 1, 7: 1, 9: 1, 15: 1 };
+  var $ = function (id) { return document.getElementById(id); };
+  var logEl = $("log");
+  var s = simNew();
+  var bb = { boot: 0, count: 0 };
+  var paused = false, script = false, timers = [], lastDt = "-";
+
+  function line(text, cls) {
+    var d = document.createElement("div"); d.textContent = text; if (cls) d.className = cls;
+    logEl.appendChild(d); logEl.scrollTop = logEl.scrollHeight;
+  }
+  function later(ms, fn) { timers.push(setTimeout(fn, ms)); }
+  function clearTimers() { timers.forEach(clearTimeout); timers = []; }
+
+  /* black box + flash code of the simulated board */
+  var led1 = { n: 0, t0: 0 };
+  function boot(reason, culprit, fresh) {
+    if (fresh) { bb.boot = 1; bb.count = 0; line("W (…) blackbox: FRESH (magic)"); }
+    else { bb.boot++; line("I (…) blackbox: RESTORED count=" + bb.count + " boot=" + bb.boot); }
+    bb.count = Math.min(bb.count + 1, 64);
+    line("I (…) blackbox: + RESET " + reason + " (" + REASONS[reason] + ")" + (culprit ? " culprit=" + culprit : ""), "b");
+    if (FAULT[reason]) { led1 = { n: reason, t0: performance.now() }; line("I (…) indicator: reset code " + reason + " flashes", "s"); }
+    else led1 = { n: 0, t0: 0 };
+    /* the INT wire is a real wire: a reboot does not plug it back in */
+    var pulled = !fresh && s.intPulled;
+    s = simNew(); s.feedEvery = $("feedevery").checked; s.intPulled = pulled;
+    if (pulled) { s.faultAt = 0; s.hangAt = 0; line("I (…) (bench) INT wire is still out after the reboot", "s"); }
+    $("b-int").setAttribute("aria-pressed", String(pulled)); $("b-int").textContent = pulled ? "Plug the INT wire back" : "Pull the INT wire";
+    script = false; setButtons();
+  }
+  function setButtons() {
+    var busy = script || s.hang !== null;
+    ["b-hang", "b-crit", "b-crash", "b-chord", "b-reveal"].forEach(function (id) { $(id).disabled = busy; });
+    $("b-int").disabled = script;
+  }
+  function ts() { return "(" + s.t + ")"; }
+
+  function runFault() {
+    var f = s.fired; script = true; setButtons();
+    if (s.faultAt >= 0) lastDt = (f.t - s.faultAt) + " ms (" + f.kind + ")";
+    var steps = [];
+    if (f.kind === "TWDT") {
+      var c = f.culprits, cores = { control: "CPU 0", sampler: "CPU 1" };
+      steps.push(["E " + ts() + " task_wdt: Task watchdog got triggered. The following tasks/users did not reset the watchdog in time:", "e"]);
+      c.forEach(function (n) { steps.push(["E " + ts() + " task_wdt:  - " + n + " (" + cores[n] + ")", "e"]); });
+      steps.push(["E " + ts() + " task_wdt: Tasks currently running:", "e"]);
+      steps.push(["E " + ts() + " task_wdt: CPU 0: " + (s.hang === "loop" ? "control" : "IDLE0"), "e"]);
+      steps.push(["E " + ts() + " task_wdt: CPU 1: IDLE1", "e"]);
+      steps.push(["[your hook] esp_task_wdt_isr_user_handler() → print_triggered_tasks(copy_fn, …) → RTC culprit = \"" + c.join(",") + "\"", "h"]);
+      if (c.indexOf("control") >= 0) steps.push(["E " + ts() + " task_wdt: Print CPU 0 (current core) backtrace", "e"]);
+      else steps.push(["[TWDT ISR on core 0 sends an abort interrupt to core 1] E task_wdt: Print CPU 1 backtrace", "e"]);
+      steps.push(["Backtrace: 0x… 0x… 0x…", "e"]);
+      steps.push(["Rebooting...", "e"]);
+      steps.push([function () { boot(6, c.join(","), false); }]);
+    } else if (f.kind === "IWDT") {
+      steps.push(["Guru Meditation Error: Core  0 panic'ed (Interrupt wdt timeout on CPU0).", "e"]);
+      steps.push(["[TWDT interrupt could not run on core 0: your hook is not called, no culprit stored]", "s"]);
+      steps.push(["Backtrace: 0x… 0x… 0x…", "e"]);
+      steps.push(["Rebooting...", "e"]);
+      steps.push([function () { boot(5, null, false); }]);
+    } else {
+      steps.push(["abort() was called at PC 0x… on core 0", "e"]);
+      steps.push(["Backtrace: 0x… 0x… 0x…", "e"]);
+      steps.push(["Rebooting...", "e"]);
+      steps.push([function () { boot(4, null, false); }]);
+    }
+    steps.forEach(function (st, i) {
+      later(450 * (i + 1), function () {
+        if (typeof st[0] === "function") { line("--- chip reset, new boot ---", "s"); st[0](); }
+        else line(st[0], st[1]);
+      });
+    });
+  }
+
+  /* canvas */
+  var cv = $("cv"), ctx = cv.getContext("2d");
+  function css(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+  function draw() {
+    var dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    var fg = css("--fg"), mut = css("--muted"), ln = css("--line"), acc = css("--accent"), ok = css("--ok"), al = css("--alarm"), hot = css("--hot"), bus = css("--bus");
+    ctx.clearRect(0, 0, W, H);
+    var L = 118, R = W - 10, span = 2500, t1 = Math.max(s.t, span), t0 = t1 - span;
+    function X(t) { return L + (t - t0) / span * (R - L); }
+    ctx.font = "11px " + css("--mono").split(",")[0];
+    var rows = [["control feeds", "core 0", 30], ["sampler feeds", "core 1", 80]];
+    rows.forEach(function (r) {
+      ctx.fillStyle = fg; ctx.fillText(r[0], 8, r[2] - 2); ctx.fillStyle = mut; ctx.fillText(r[1], 8, r[2] + 11);
+      ctx.strokeStyle = ln; ctx.beginPath(); ctx.moveTo(L, r[2] + 12); ctx.lineTo(R, r[2] + 12); ctx.stroke();
+    });
+    s.ev.forEach(function (e) {
+      if (e[0] < t0) return;
+      var x = X(e[0]);
+      if (e[1] === "control") { ctx.strokeStyle = acc; ctx.beginPath(); ctx.moveTo(x, 16); ctx.lineTo(x, 42); ctx.stroke(); }
+      else if (e[2] === "feed") { ctx.strokeStyle = ok; ctx.beginPath(); ctx.moveTo(x, 66); ctx.lineTo(x, 92); ctx.stroke(); }
+      else { ctx.strokeStyle = hot; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, 79, 6, 0, 7); ctx.stroke(); ctx.lineWidth = 1; }
+    });
+    /* counters */
+    function counter(y0, h, max, idx, color, label, sub) {
+      ctx.fillStyle = fg; ctx.fillText(label, 8, y0 + 12); ctx.fillStyle = mut; ctx.fillText(sub, 8, y0 + 25);
+      ctx.strokeStyle = al; ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.moveTo(L, y0); ctx.lineTo(R, y0); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = al; ctx.fillText(max + " ms: fires", R - 92, y0 - 3);
+      ctx.strokeStyle = ln; ctx.beginPath(); ctx.moveTo(L, y0 + h); ctx.lineTo(R, y0 + h); ctx.stroke();
+      ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.beginPath();
+      var first = true;
+      s.hist.forEach(function (p) {
+        if (p[0] < t0) return;
+        var y = y0 + h - Math.min(p[idx], max) / max * h;
+        if (first) { ctx.moveTo(X(p[0]), y); first = false; } else ctx.lineTo(X(p[0]), y);
+      });
+      ctx.stroke(); ctx.lineWidth = 1;
+    }
+    counter(122, 90, 1000, 1, bus, "TWDT timer", "all tasks");
+    counter(240, 40, 300, 2, hot, "IWDT", "core 0 tick");
+    /* time axis */
+    ctx.fillStyle = mut;
+    for (var k = Math.ceil(t0 / 500) * 500; k <= t1; k += 500) { var x = X(k); ctx.fillRect(x, H - 14, 1, 4); ctx.fillText((k / 1000).toFixed(1) + " s", x - 12, H - 1); }
+    if (s.hangAt >= 0 && s.hangAt >= t0) { ctx.strokeStyle = al; ctx.beginPath(); ctx.moveTo(X(s.hangAt), 10); ctx.lineTo(X(s.hangAt), H - 18); ctx.stroke(); ctx.fillStyle = al; ctx.fillText("fault starts", X(s.hangAt) + 4, 112); }
+    if (s.fired && s.fired.t >= t0) { ctx.fillStyle = al; ctx.fillText(s.fired.kind + " fires", X(s.fired.t) - 70, H - 24); }
+  }
+  function status() {
+    $("s-t").textContent = s.t + " ms";
+    function fl(e) { return e.has ? '<span class="flag on">yes</span>' : '<span class="flag off">not yet</span>'; }
+    $("s-cf").innerHTML = fl(s.ent.control); $("s-sf").innerHTML = fl(s.ent.sampler);
+    $("s-tw").textContent = Math.min(s.timer, 1000) + " / 1000 ms";
+    $("s-iw").textContent = Math.min(s.iwdt, 300) + " / 300 ms";
+    $("s-dt").textContent = (s.faultAt >= 0 && !s.fired) ? "counting…" : lastDt;
+  }
+
+  var last = performance.now(), acc = 0;
+  function frame(now) {
+    var dt = Math.min(now - last, 100); last = now;
+    if (!paused && !s.fired) {
+      acc += dt * parseFloat($("speed").value);
+      var n = 0;
+      while (acc >= 1 && n < 400 && !s.fired) { simStep(s); acc -= 1; n++; }
+      if (s.fired) { acc = 0; runFault(); }
+    }
+    var lit = led1.n > 0 && flashOn(led1.n, now - led1.t0);
+    $("simled").className = "led" + (lit ? " lit" : "");
+    draw(); status(); flashFrame(now);
+    requestAnimationFrame(frame);
+  }
+
+  function startFault(kind) {
+    if (script || s.hang !== null) return;
+    if (kind === "crash") { s.faultAt = s.t; s.hangAt = s.t; s.fired = { kind: "PANIC", t: s.t }; line("I " + ts() + " control: SIMULATE_CRASH", "s"); runFault(); return; }
+    s.hang = kind; s.hangAt = s.t; s.faultAt = s.t;
+    line("I " + ts() + " control: " + (kind === "loop" ? "SIMULATE_HANG: while (1) {} with interrupts on" : "hang inside portENTER_CRITICAL: interrupts off on core 0"), "s");
+    setButtons();
+  }
+  $("b-hang").onclick = function () { startFault("loop"); };
+  $("b-crit").onclick = function () { startFault("crit"); };
+  $("b-crash").onclick = function () { startFault("crash"); };
+  $("b-int").onclick = function () {
+    s.intPulled = !s.intPulled;
+    this.setAttribute("aria-pressed", String(s.intPulled));
+    this.textContent = s.intPulled ? "Plug the INT wire back" : "Pull the INT wire";
+    if (s.intPulled) { s.faultAt = s.t; s.hangAt = s.t; line("I " + ts() + " (bench) INT wire pulled: no data-ready edges, recovery read every 100 ms", "s"); }
+    else { s.faultAt = -1; s.hangAt = -1; line("I " + ts() + " (bench) INT wire back", "s"); }
+  };
+  $("feedevery").onchange = function () { s.feedEvery = this.checked; line("I " + ts() + " (sim) sampler feeds " + (this.checked ? "every loop" : "only after a good sample"), "s"); };
+  $("b-pause").onclick = function () { paused = !paused; this.textContent = paused ? "Run" : "Pause"; };
+  $("b-reset").onclick = function () {
+    clearTimers(); logEl.textContent = ""; line("--- power-on ---", "s"); boot(1, null, true);
+  };
+
+  /* chord */
+  function chordSvg() {
+    var hold = parseFloat($("hold").value), svg = $("chord-svg");
+    $("hold-v").textContent = hold.toFixed(1) + " s";
+    var L = 60, R = 840, max = 10, X = function (t) { return L + t / max * (R - L); };
+    var ev = hold >= 6 ? "CHORD_CRASH" : hold >= 3 ? "CHORD_HANG" : "nothing";
+    var h = [];
+    h.push('<text x="8" y="34" class="sm">both</text><rect x="' + X(0) + '" y="22" width="' + (X(hold) - X(0)) + '" height="16" rx="3" style="fill:var(--accent-soft);stroke:var(--accent)"/>');
+    h.push('<text x="8" y="66" class="sm">LED</text>');
+    if (hold > 3) h.push('<rect x="' + X(3) + '" y="54" width="' + (X(Math.min(hold, 6)) - X(3)) + '" height="16" rx="3" style="fill:var(--warn)"/><text x="' + (X(3) + 4) + '" y="86" class="sm mut">yellow</text>');
+    if (hold > 6) h.push('<rect x="' + X(6) + '" y="54" width="' + (X(hold) - X(6)) + '" height="16" rx="3" style="fill:var(--alarm)"/><text x="' + (X(6) + 4) + '" y="86" class="sm mut">red</text>');
+    h.push('<line x1="' + X(hold) + '" y1="14" x2="' + X(hold) + '" y2="128" style="stroke:var(--hot);stroke-width:2"/>');
+    h.push('<text x="' + Math.min(X(hold) + 6, 700) + '" y="104" class="sm">release → ' + ev + '</text>');
+    if (ev === "CHORD_HANG") {
+      h.push('<rect x="' + X(hold) + '" y="110" width="' + (X(hold + 1) - X(hold)) + '" height="12" style="fill:var(--alarm-soft);stroke:var(--alarm)"/>');
+      h.push('<text x="' + Math.min(X(hold + 1) + 6, 720) + '" y="121" class="sm">TWDT fires → reboot</text>');
+    } else if (ev === "CHORD_CRASH") {
+      h.push('<text x="' + Math.min(X(hold) + 6, 720) + '" y="121" class="sm">abort() → reboot</text>');
+    }
+    for (var k = 0; k <= max; k++) h.push('<line x1="' + X(k) + '" y1="136" x2="' + X(k) + '" y2="141" style="stroke:var(--muted)"/><text x="' + (X(k) - 8) + '" y="156" class="sm mut">' + k + ' s</text>');
+    h.push('<line x1="' + X(3) + '" y1="14" x2="' + X(3) + '" y2="136" style="stroke:var(--muted);stroke-dasharray:3 4"/><line x1="' + X(6) + '" y1="14" x2="' + X(6) + '" y2="136" style="stroke:var(--muted);stroke-dasharray:3 4"/>');
+    svg.innerHTML = h.join("");
+    $("chord-cap").textContent = "Time from the second button going down. Hold " + hold.toFixed(1) + " s → " + ev + " on release." + (ev === "CHORD_HANG" ? " The 1 s red bar is the watchdog time; it starts at the release." : "");
+  }
+  $("hold").oninput = chordSvg;
+  function sendChord() {
+    var hold = parseFloat($("hold").value);
+    line("I " + ts() + " control: chord released after " + hold.toFixed(1) + " s", "s");
+    if (hold >= 6) startFault("crash"); else if (hold >= 3) startFault("loop"); else line("I " + ts() + " control: chord < 3 s, no fault test", "s");
+    $("cv").scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+  $("b-chord").onclick = sendChord;
+  $("b-reveal").onclick = function () { $("hold").value = "4"; chordSvg(); $("reveal").hidden = false; sendChord(); };
+
+  /* flash code section */
+  var sel = $("reason");
+  Object.keys(REASONS).forEach(function (k) {
+    var o = document.createElement("option"); o.value = k; o.textContent = k + " " + REASONS[k] + (FAULT[k] ? " (fault)" : "");
+    if (k === "6") o.selected = true; sel.appendChild(o);
+  });
+  var fl = { n: 0, t0: -1, total: 0 };
+  function flashSvg(play) {
+    var n = parseInt(sel.value, 10), f = !!FAULT[n], L = 40, R = 840, max = 9000, X = function (t) { return L + t / max * (R - L); };
+    var total = f ? n * 500 + 1000 : 0, h = [];
+    h.push('<text x="4" y="30" class="sm">on</text><text x="4" y="70" class="sm">off</text>');
+    var pts = [[0, 0]];
+    if (f) for (var k = 0; k < n; k++) { pts.push([k * 500, 0], [k * 500, 1], [k * 500 + 200, 1], [k * 500 + 200, 0]); }
+    pts.push([max, 0]);
+    h.push('<polyline fill="none" style="stroke:var(--alarm);stroke-width:2" points="' + pts.map(function (p) { return X(p[0]) + "," + (p[1] ? 26 : 66); }).join(" ") + '"/>');
+    if (f) h.push('<rect x="' + X(n * 500) + '" y="74" width="' + (X(n * 500 + 1000) - X(n * 500)) + '" height="8" style="fill:var(--line)"/><text x="' + X(n * 500) + '" y="96" class="sm mut">1 s pause</text>');
+    for (var s2 = 0; s2 <= 9; s2++) h.push('<text x="' + (X(s2 * 1000) - 8) + '" y="114" class="sm mut">' + s2 + ' s</text>');
+    if (play) h.push('<line id="ph" x1="' + L + '" y1="14" x2="' + L + '" y2="84" style="stroke:var(--hot);stroke-width:2"/>');
+    $("flash-svg").innerHTML = h.join("");
+    $("flash-f").innerHTML = f
+      ? "<span>total = reason × (200 + 300) ms + 1000 ms</span><span>= " + n + " × 500 + 1000 = " + total + " ms, shown once</span>"
+      : "<span>reason " + n + " (" + REASONS[n] + ") is not a fault reset: no flashes, normal indication at once</span>";
+    return { n: f ? n : 0, total: total };
+  }
+  function flashFrame(now) {
+    var el = $("led2");
+    if (fl.t0 < 0) return;
+    var age = now - fl.t0, ph = $("ph");
+    var on = fl.n > 0 && flashOn(fl.n, age);
+    el.className = "led" + (on ? " lit" : "");
+    if (ph && age <= 9000) { var x = 40 + age / 9000 * 800; ph.setAttribute("x1", x); ph.setAttribute("x2", x); }
+    var flashNo = Math.floor(age / 500) + 1;
+    if (fl.n === 0) $("led2-t").textContent = "no code: normal indication";
+    else if (age < fl.n * 500) $("led2-t").textContent = "flash " + Math.min(flashNo, fl.n) + " of " + fl.n;
+    else if (age < fl.total) $("led2-t").textContent = "pause";
+    else { $("led2-t").textContent = "done: normal indication"; fl.t0 = -1; el.className = "led"; }
+  }
+  sel.onchange = function () { fl.t0 = -1; $("led2").className = "led"; $("led2-t").textContent = "-"; flashSvg(false); };
+  $("b-flash").onclick = function () { var r = flashSvg(true); fl = { n: r.n, total: r.total, t0: performance.now() }; };
+
+  /* start: power-on boot, then running */
+  line("--- power-on ---", "s");
+  boot(1, null, true);
+  chordSvg(); flashSvg(false);
+  requestAnimationFrame(frame);
+})();
+</script>

@@ -64,6 +64,8 @@ _Static_assert(APP_I2C_SCAN_FIRST_ADDR <= APP_I2C_SCAN_LAST_ADDR && APP_I2C_SCAN
  * Timeout 100 ms: 100 missing samples in a row means INT is dead (wire, sensor), counted as no_int.
  * Stats once per second (T07 step 4). */
 #define APP_SAMPLER_CORE 1
+/* T14: the task name is also the watchdog culprit name (main.c maps it to a RESET aux bit). */
+#define APP_SAMPLER_TASK_NAME "sampler"
 #define APP_SAMPLER_PRIO 10U
 #define APP_SAMPLER_STACK_BYTES 4096U /* boot logging runs in this task too; checked via stack_free */
 #define APP_SAMPLER_INT_TIMEOUT_MS 100U
@@ -80,12 +82,18 @@ _Static_assert(APP_I2C_SCAN_FIRST_ADDR <= APP_I2C_SCAN_LAST_ADDR && APP_I2C_SCAN
  * press during a dump still meets §9: 7 ms debounce + 12 ms < 20 ms (user's decision 2026-11-29).
  * A full 64-entry dump then takes 32 passes, ~0.7 s. */
 #define APP_BB_DUMP_LINES_PER_PASS 2U
+/* T14: aux of the boot RESET record = which tasks the task watchdog named (bits, so two hung tasks
+ * fit in one record). 0 = no culprit (any reset that was not a task-watchdog timeout). */
+#define APP_CULPRIT_BIT_SAMPLER 0x0001U
+#define APP_CULPRIT_BIT_CONTROL 0x0002U
+#define APP_CULPRIT_BIT_OTHER 0x8000U /* a name we do not know, e.g. a future task */
 
 /* Control task (T08; T12 makes it the real one). Core 0 with logging and app_main, away from the
  * sampler. Priority 5: above app_main (1), below the sampler (10, other core anyway).
  * Queue: 8 events = 400 ms of windows if the control task stalls, before any is dropped (counted).
  * Loop timeout 10 ms (T12: LED patterns, §9 20 ms budget). Log once per 20 windows = 1 s. */
 #define APP_CONTROL_CORE 0
+#define APP_CONTROL_TASK_NAME "control"
 #define APP_CONTROL_PRIO 5U
 #define APP_CONTROL_STACK_BYTES 3072U /* checked via stack_free in the log line */
 #define APP_CONTROL_QUEUE_LEN 8U

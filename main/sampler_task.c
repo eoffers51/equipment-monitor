@@ -21,6 +21,7 @@
 #include "hal_gpio.h"
 #include "hal_i2c.h"
 #include "hal_time.h"
+#include "hal_wdt.h"
 #include "mpu6050.h"
 
 static const char *TAG = "sampler";
@@ -152,6 +153,14 @@ static void sampler_task(void *arg)
     ESP_LOGI(TAG, "core=%d prio=%u, edge ISR on GPIO%d", xPortGetCoreID(), (unsigned)uxTaskPriorityGet(NULL),
              PIN_MPU_INT);
 
+    /* T14 (ADR-003): watched from here on, after the slow bring-up (MPU reset alone is 100 ms), so
+     * only the 1 kHz loop has to keep the 1 s deadline. A failure is logged, not fatal: the device
+     * still measures, it only loses its hang detection, and the boot log says so. */
+    const esp_err_t wdt_err = hal_wdt_subscribe_self();
+    if (wdt_err != ESP_OK) {
+        ESP_LOGE(TAG, "watchdog subscribe: %s", esp_err_to_name(wdt_err));
+    }
+
     const bool have_bmp = (s_cfg.bmp != HAL_I2C_DEV_INVALID);
     analysis_init(&s_analysis, APP_SAMPLE_RATE_HZ, APP_WINDOW_MS);
     sampler_stats_t st;
@@ -201,6 +210,11 @@ static void sampler_task(void *arg)
             hal_gpio_edge_done();
 
             if (err == ESP_OK) {
+                /* T14: feed ONLY here, after a real data-ready sample was read. Recovery reads (the
+                 * timeout branch above) and failed reads never feed: with the INT wire pulled or the
+                 * bus stuck, the task keeps looping but produces no samples, and after 1 s the
+                 * watchdog names "sampler". */
+                (void)hal_wdt_feed();
                 st.samples++;
                 err_streak = 0U;
                 st.lat_sum_us += t0 - edge.t_us;
@@ -300,7 +314,7 @@ bool sampler_task_start(sampler_boot_fn_t boot)
     s_boot = boot;
     s_report_q = xQueueCreateStatic(1U, sizeof(sampler_report_t), s_report_storage, &s_report_qbuf);
     /* Stack and TCB allocated once at boot, never in the loop (§9). */
-    const BaseType_t created = xTaskCreatePinnedToCore(sampler_task, "sampler", APP_SAMPLER_STACK_BYTES, NULL,
+    const BaseType_t created = xTaskCreatePinnedToCore(sampler_task, APP_SAMPLER_TASK_NAME, APP_SAMPLER_STACK_BYTES, NULL,
                                                        APP_SAMPLER_PRIO, &s_task, APP_SAMPLER_CORE);
     return created == pdPASS;
 }

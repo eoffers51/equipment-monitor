@@ -501,3 +501,42 @@ Dump time: 16 lines in 87.6 ms on the 115200 baud UART (≈ 5.5 ms per line) →
 ### Control questions
 
 Deferred to the end of the project (learner's decision, 2026-11-29).
+
+## T14 Task watchdog, fault simulation, reset-cause flash code (2026-11-29)
+
+### Results
+
+TWDT from IDF's own init (CONFIG_ESP_TASK_WDT_INIT=y, option a: no hal_wdt_init): 1 s, panic,
+idle tasks not watched. `hal_wdt_subscribe_self()` (no name argument: the TWDT uses the FreeRTOS
+task name) and `hal_wdt_feed()`. Sampler feeds only after a good data-ready read (recovery reads
+and failed reads never feed); control feeds once per loop pass and in the deep-sleep stub's
+wait-for-release loop. ISR hook `esp_task_wdt_isr_user_handler()` in hal_wdt.c keeps only the task
+names (the piece after "\n - "), joined by ',', into the RTC culprit struct; no IRAM_ATTR (TWDT
+interrupt flags 0, cache on). Boot maps names to RESET aux bits (sampler 0x1, control 0x2, other
+0x8000). `hal_sys_reset_was_fault()` (PANIC, INT_WDT, TASK_WDT, WDT, BROWNOUT, CPU_LOCKUP; option b)
+starts the T12 flash-code overlay. Hang = `while (1) {}` with interrupts on, crash = `abort()`.
+Prediction (INT wire pulled, recovery reads succeed): the watchdog fires because recovery reads do
+not feed; if they fed, it would never fire and the stalled sensor would go unnoticed → correct.
+
+| Item | Target | Measured | |
+|---|---|---|---|
+| Hang (chord ≈ 4 s) | ≤ 1.0 s, culprit control | 997 ms and 995 ms, `RESET 6 (TASK_WDT) culprit=control aux=0x0002` | ✅ |
+| Hang flash code | 6 | 6 (pin-change log: on 200 / off 300 ms, done at t0 + 4000 ms) | ✅ |
+| Crash (chord ≈ 7 s) | abort, RESET 4 | `abort() was called ... on core 0`, `RESET 4 (PANIC)` | ✅ |
+| Crash flash code | 4 | 4 (done at t0 + 3000 ms; first flash 18 ms short) | ✅ |
+| INT wire pulled | culprit sampler | ≈ 0.95 s, `RESET 6 (TASK_WDT) culprit=sampler aux=0x0001` | ✅ |
+| Wire back | runs normally | samples 1001/s, lost 0 | ✅ |
+| 10 min soak | 0 triggers, lost 0 | 635 lines: 0 triggers, lost 0, i2c_err 0, heap 380924 flat | ✅ |
+| esp_restart / RST / POWERON | no flashes | RESET 3 / RESET 1 (FRESH) / RESET 1: no flashes | ✅ |
+| lat_us | ≤ 20 000 µs | 7647–7691 | ✅ |
+| control / sampler stack_free | | 1692 / 2416 B | |
+
+INT test: with the wire out the chip reboots in a loop (subscribe at 432 ms, trigger at 1432 ms,
+every boot) until the wire is back; boot 7 then ran normally. "Tasks currently running" showed
+IDLE0/IDLE1 for the INT test (sampler blocked) and control/sampler for the hang (control spinning):
+the watchdog catches both "busy forever" and "waiting forever".
+Two chords aimed at 4 s ran past 6 s (crash instead of hang): release on yellow works.
+
+### Control questions
+
+Deferred to the end of the project (learner's decision, 2026-11-29).

@@ -12,3 +12,9 @@ CONFIG_I2C_ISR_IRAM_SAFE=y
 # T10: gpio_get_level() in IRAM, because the 1 kHz button tick ISR calls it (with the rest of that
 # path in IRAM: hal_tick, hal_time_now_us, button_decoder, main/linker.lf). From flash: 27-65 us ISR.
 CONFIG_GPIO_CTRL_FUNC_IN_IRAM=y
+# T14 (ADR-003): task watchdog 1 s, a timeout panics (reset reason TASK_WDT, backtrace, reboot).
+# Idle tasks are not watched, so a hang names only the hung task. Panic reboot is the default already.
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=1
+CONFIG_ESP_TASK_WDT_PANIC=y
+# CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0 is not set
+# CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1 is not set

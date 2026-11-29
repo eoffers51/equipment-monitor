@@ -3,10 +3,12 @@
 #include <inttypes.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdlib.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "esp_err.h"
 #include "esp_log.h"
 
 #include "app_config.h"
@@ -17,6 +19,7 @@
 #include "hal_tick.h"
 #include "hal_sys.h"
 #include "hal_time.h"
+#include "hal_wdt.h"
 #include "indicator.h"
 #include "monitor_fsm.h"
 #include "threshold.h"
@@ -224,10 +227,33 @@ static void deep_sleep_stub(void)
         if (ack_high && mode_high) {
             break; /* pull-up buttons: HIGH = released */
         }
+        /* T14: waiting for the release IS this loop's job, and a user may hold a button for many
+         * seconds; without this feed the watchdog would reboot us as "control" hung. */
+        (void)hal_wdt_feed();
         vTaskDelay(pdMS_TO_TICKS(APP_CONTROL_LOOP_MS));
     }
     vTaskDelay(pdMS_TO_TICKS(100)); /* let the last log line leave the UART */
     hal_sys_restart();
+}
+
+/* §7 test mode 1 (T14): a processing hang. The loop spins with interrupts ON, so the task watchdog's
+ * interrupt still runs on this core and fires after 1 s, naming "control". Nothing feeds any more.
+ * C11 6.8.5p6: a loop whose condition is a constant may not be assumed to end, so the compiler keeps
+ * it (unlike `while (x) {}` with a non-constant x and an empty body). */
+static void simulate_hang(void)
+{
+    ESP_LOGW(TAG, "simulated hang: spinning with interrupts on, the task watchdog should fire in 1 s");
+    while (1) {
+    }
+}
+
+/* §7 test mode 2 (T14): a firmware crash. abort() is the standard C way to stop with an error; ESP-IDF
+ * turns it into a panic: backtrace, reboot, reset reason PANIC (4). A NULL write would crash too, but
+ * it is undefined behaviour in C, and the compiler may do anything with it (even remove it). */
+static void simulate_crash(void)
+{
+    ESP_LOGW(TAG, "simulated crash: abort()");
+    abort();
 }
 
 /* The ONLY place that turns FSM actions into effects (TASKS.md T12 step 4). Bits run from bit 0
@@ -268,10 +294,10 @@ static void apply(fsm_actions_t r, fsm_event_t ev, uint32_t t_ms)
             }
             break;
         case FSM_ACT_SIMULATE_HANG:
-            ESP_LOGW(TAG, "simulated hang: comes in T14 (ignored for now)");
+            simulate_hang();
             break;
         case FSM_ACT_SIMULATE_CRASH:
-            ESP_LOGW(TAG, "simulated crash: comes in T14 (ignored for now)");
+            simulate_crash();
             break;
         case FSM_ACT_ENTER_DEEP_SLEEP:
             if (s_state_log.pending) { /* print the SLEEP line before we stop */
@@ -492,9 +518,22 @@ static void control_task(void *arg)
 
     const indicator_cfg_t icfg = {.hang_ms = APP_BTN_HANG_MS, .crash_ms = APP_BTN_CRASH_MS};
     indicator_init(&s_ind, &icfg);
+    /* T14 (§5): after a fault reset the red LED shows the reason as flashes, once, before normal red.
+     * Power-on, RST, esp_restart() and deep-sleep wake show nothing (hal_sys_reset_was_fault). */
+    const hal_reset_reason_t reset = hal_sys_reset_reason();
+    if (hal_sys_reset_was_fault(reset.code)) {
+        indicator_start_reset_code(&s_ind, (uint8_t)reset.code, now_ms());
+        ESP_LOGW(TAG, "reset code: %d red flashes (%s)", reset.code, reset.name);
+    }
     monitor_fsm_init(&s_fsm);
     /* T16 sends WAKE here after a deep-sleep wake; T14 starts the reset-code overlay. */
     fsm_event((fsm_event_t){.type = FSM_EV_BOOT, .level = FSM_LVL_NORMAL}, now_ms());
+
+    /* T14 (ADR-003): watched from here on. Not fatal on failure, only logged (same as the sampler). */
+    const esp_err_t wdt_err = hal_wdt_subscribe_self();
+    if (wdt_err != ESP_OK) {
+        ESP_LOGE(TAG, "watchdog subscribe: %s", esp_err_to_name(wdt_err));
+    }
 
     while (1) {
         app_evt_t evt;
@@ -514,6 +553,9 @@ static void control_task(void *arg)
         }
         print_state_log();
         dump_blackbox();
+        /* T14: one feed per completed pass: event handled (or 10 ms timeout), LEDs refreshed, logs out.
+         * A pass that never finishes (the T14 hang, or a log call that blocks) never feeds. */
+        (void)hal_wdt_feed();
 
         if (ws.windows >= APP_CONTROL_LOG_EVERY_WINDOWS) {
             /* Counting windows, not reading a clock: 20 windows = 1000 samples = 1 s of MPU time. */
@@ -529,7 +571,7 @@ bool control_task_start(blackbox_t *bb)
     s_bb = bb; /* before the task exists, so the task never sees NULL */
     s_evt_q = xQueueCreateStatic(APP_CONTROL_QUEUE_LEN, sizeof(app_evt_t), s_evt_storage, &s_evt_qbuf);
     /* Stack and TCB allocated once at boot, never in the loop (§9). */
-    const BaseType_t created = xTaskCreatePinnedToCore(control_task, "control", APP_CONTROL_STACK_BYTES, NULL,
+    const BaseType_t created = xTaskCreatePinnedToCore(control_task, APP_CONTROL_TASK_NAME, APP_CONTROL_STACK_BYTES, NULL,
                                                        APP_CONTROL_PRIO, &s_task, APP_CONTROL_CORE);
     return created == pdPASS;
 }

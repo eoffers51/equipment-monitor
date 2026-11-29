@@ -5,6 +5,7 @@
  * Plain C types only, so callers never need an ESP-IDF header.
  */
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /** Reset reason: the esp_reset_reason_t number and a short name such as "POWERON". */
@@ -16,6 +17,11 @@ typedef struct {
 /** Short name of an esp_reset_reason_t code ("POWERON", "SW", ...; "UNKNOWN" if not recognised).
  *  For codes read back from the black box, which stores only the number. */
 const char *hal_sys_reset_reason_name(int code);
+
+/** True if `code` is a fault reset: PANIC, INT_WDT, TASK_WDT, WDT, BROWNOUT or CPU_LOCKUP (T14, ADR-003).
+ *  After one of these the red LED shows the code as flashes (§5). Power-on, RST pin, esp_restart() and
+ *  deep-sleep wake are not faults: false. */
+bool hal_sys_reset_was_fault(int code);
 
 /** Return why the chip last started, as a code and a name. */
 hal_reset_reason_t hal_sys_reset_reason(void);

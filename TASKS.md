@@ -40,7 +40,7 @@ Companion to `TASK.md` (the spec). Section numbers like **§2** refer to that fi
 | T11 | Device FSM and LED patterns on paper | FSM | §3, §4, §5 | | ☑ 2026-11-29 |
 | T12 | FSM + indicator implementation, integration, latency | FSM | §3, §4, §5, §9 | `monitor_fsm`, `indicator` | ☑ 2026-11-29 (camera items by eye, CQs deferred) |
 | T13 | Black box in RTC RAM, dump on double press | Black box | §6 | `blackbox` | ☑ 2026-11-29 (RST loses the log: (a)/(b)/CQ2 amended, CQs deferred) |
-| T14 | Task watchdog, fault simulation, reset-cause flash code | Self-monitoring | §5, §7 | | ☐ |
+| T14 | Task watchdog, fault simulation, reset-cause flash code | Self-monitoring | §5, §7 | | ☑ 2026-11-29 (no hal_wdt_init / no name arg, CQs deferred) |
 | T15 | Standby: 10 Hz, sensor low-power modes, light sleep | Power | §8, §9 | | ☐ |
 | T16 | Deep sleep after 60 s, button wake, sleep-cycle count | Power | §4, §6, §8 | | ☐ |
 | T17 | 10-minute soak: jitter, heap, latency table, alarm never sleeps | Integration | §8, §9 | | ☐ |
@@ -377,6 +377,8 @@ Steps:
 
 ### T14. Task watchdog, fault simulation, reset-cause flash code
 **Goal:** a hang anywhere is caught within 1 s, named, and visible after the reboot.
+
+**Amended 2026-11-29 (T14 implementation, user's decision a).** IDF starts the TWDT itself (`CONFIG_ESP_TASK_WDT_INIT=y`) with the step 1 values, so there is no `hal_wdt_init()` (a second `esp_task_wdt_init()` fails with `ESP_ERR_INVALID_STATE`). `hal_wdt_subscribe_self()` takes no name: the TWDT reports the FreeRTOS task name (`APP_*_TASK_NAME`). The "which reasons flash" list is `hal_sys_reset_was_fault()` (decision b). The INT test with the wire out for 3 s reboots in a loop (one TWDT reset per boot) until the wire is back; that is expected.
 **Covers:** §7 (all), §5 (flash code), §6 (first entry = reset reason + culprit). **Prerequisites:** T13. **Creates/extends:** `hal_wdt` (`hal_wdt_init`, `hal_wdt_subscribe_self(name)`, `hal_wdt_feed()`, ISR hook → culprit struct), `sdkconfig.defaults` (ADR-003 values), `indicator` flash-code overlay, `apply()` handlers for `SIMULATE_HANG` / `SIMULATE_CRASH`.
 
 Steps:
