@@ -38,7 +38,7 @@ Companion to `TASK.md` (the spec). Section numbers like **§2** refer to that fi
 | T09 | Thresholds: hysteresis + 200 ms qualification | Analysis | §2 | `analysis` (threshold) | ☑ 2026-11-29 (CQs deferred to project end) |
 | T10 | Tick ISR + button decoder + latency instrumentation | Buttons | §4, §9 | `button_decoder` | ☑ 2026-11-29 (CQs deferred to project end) |
 | T11 | Device FSM and LED patterns on paper | FSM | §3, §4, §5 | | ☑ 2026-11-29 |
-| T12 | FSM + indicator implementation, integration, latency | FSM | §3, §4, §5, §9 | `monitor_fsm`, `indicator` | ☐ |
+| T12 | FSM + indicator implementation, integration, latency | FSM | §3, §4, §5, §9 | `monitor_fsm`, `indicator` | ☑ 2026-11-29 (camera items by eye, CQs deferred) |
 | T13 | Black box in RTC RAM, dump on double press | Black box | §6 | `blackbox` | ☐ |
 | T14 | Task watchdog, fault simulation, reset-cause flash code | Self-monitoring | §5, §7 | | ☐ |
 | T15 | Standby: 10 Hz, sensor low-power modes, light sleep | Power | §8, §9 | | ☐ |

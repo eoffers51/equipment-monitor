@@ -102,6 +102,11 @@ Decision, yellow in `ALARM_ACK` while a warning level exists (user, 2026-11-29):
 - Chord feedback: yellow while both buttons are held ≥ 3 s, red ≥ 6 s.
 - Reset-code flashes after a fault reboot: red flashes `esp_reset_reason()` times.
 - Priority: an overlay replaces only the LED it uses (chord: yellow and red; reset code: red). The other LEDs keep the state pattern, so green still says "alive".
+- T12 details (Claude, on the user's "do it for me"; flash timing = ADR-003 / T14, user's choice 2026-11-29):
+  - Chord 3–6 s: yellow on, red off ("release now = hang"); ≥ 6 s: red on, yellow off ("release now = crash"). The chord wins over the reset code.
+  - Reset code: flash k is on for [k·500, k·500 + 200) ms, then red stays off for a 1 s pause; shown once, then red belongs to the state again.
+  - The red alarm blink starts ON at the moment `ALARM` is entered (phase origin = entry time), so the reaction is visible at once.
+  - `SLEEP`: everything off, overlays too.
 
 ## Diagram
 

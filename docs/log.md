@@ -432,3 +432,35 @@ Host build with both stubs: 56 tests pass, 0 warnings; no esp_/FreeRTOS in eithe
 ### Control questions
 
 Deferred to the end of the project (learner's decision, 2026-11-29).
+
+## T12 FSM + indicator implementation, integration, button latency (2026-11-29)
+
+### Results
+
+monitor_fsm: const [state][event] table + [state][level] table for LEVEL_CHANGED; a `change`
+flag so the all-zero cell means "ignored" (next = 0 would be NORMAL). indicator: patterns from
+(now_ms - t0) % period; red alarm blink starts ON at ALARM entry; reset code 200/300 ms + 1 s
+pause once (ADR-003); chord 3–6 s yellow, ≥ 6 s red. apply() is the only place actions take
+effect; the state line is printed after the LEDs are set.
+Host tests: 41 FSM (X-macro list of the 35 cells + ignored grid + scenario) + 10 indicator,
+107 total pass; mutations caught (next != 0 trap, extra cell, missing bit, red origin, pause).
+Prediction for lat_us: (a) ≈ 7 ms like T10 → correct.
+
+| Item | Target | Measured | |
+|---|---|---|---|
+| ACK in ALARM → red solid, lat_us | ≤ 20 000 µs, 20 presses | n = 22, 7032–7062, avg 7050 | ✅ |
+| FSM + apply + indicator cost | | ≈ 7050 − 7025 (T10) ≈ 25 µs | |
+| state lines vs docs/fsm.md | match | 98 changes, all table cells; ALARM_ACK→ALARM once (new exceedance) | ✅ |
+| MODE short ×2 | STANDBY, NORMAL | NORMAL→STANDBY→NORMAL, green slow (seen) | ✅ |
+| finger on BMP280 | WARNING | temp 24.62 C → WARNING; stays WARNING after vib → NORMAL (worst level) | ✅ |
+| red 5 Hz / solid, green 1 s / 2 s | camera | seen by eye; not measured (no camera, learner's decision b) | ✅ (b) |
+| drops, isr_drops, fifo_ovf, led_err, lost | 0 | 0 in 222 lines | ✅ |
+| control stack_free / free_heap | | 980 B / 377280 flat | |
+
+Fault found: yellow and red dark while the log showed WARNING/ALARM with led_err=0 → software
+ruled out; 3V3 jumper test → the LEDs were in backwards. Fixed on the bench.
+Log stamp − t= is a constant 235 ms (log clock from boot, tick clock from scheduler start).
+
+### Control questions
+
+Deferred to the end of the project (learner's decision, 2026-11-29).

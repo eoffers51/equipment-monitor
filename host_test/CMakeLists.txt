@@ -21,6 +21,8 @@ add_executable(host_test
     test_analysis.c
     test_threshold.c
     test_button_decoder.c
+    test_monitor_fsm.c
+    test_indicator.c
     "${UNITY_DIR}/unity.c"
     "${COMPONENTS_DIR}/bmp280_calc/bmp280_calc.c"
     "${COMPONENTS_DIR}/analysis/analysis.c"

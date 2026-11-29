@@ -15,7 +15,10 @@
 #include "hal_gpio.h"
 #include "hal_ledc.h"
 #include "hal_tick.h"
+#include "hal_sys.h"
 #include "hal_time.h"
+#include "indicator.h"
+#include "monitor_fsm.h"
 #include "threshold.h"
 
 static const char *TAG = "control";
@@ -40,8 +43,13 @@ static threshold_t s_vib;
 static threshold_t s_temp;
 static bool s_thresholds_ok;
 
+/* T12: the device FSM and the LED patterns (docs/fsm.md). Only this task touches them. */
+static monitor_fsm_t s_fsm;
+static indicator_t s_ind;
+static uint32_t s_led_err; /* LED GPIO / LEDC write failures */
+
 /* §5: blue brightness proportional to the vibration level above the sensor's own noise.
- * Moves into `indicator` in T12.
+ * The mapping stays here (T12): `indicator` only passes the duty through, and blanks it in SLEEP.
  * Both ends handled BEFORE the arithmetic: at or below the floor the subtraction would wrap around
  * (unsigned 6 - 10 = 4294967292), and above full scale the product could overflow. In between,
  * the biggest product is 389 × 255 = 99195. */
@@ -61,8 +69,7 @@ static uint32_t blue_duty_for(uint32_t rms_mg)
 typedef struct {
     uint32_t windows;
     uint32_t rms_max_mg;
-    uint32_t duty;     /* blue duty set for the last window */
-    uint32_t ledc_err; /* hal_ledc_set_duty failures */
+    uint32_t duty; /* blue duty set for the last window */
     analysis_result_t last;
 } window_stats_t;
 
@@ -85,8 +92,9 @@ static void log_windows(const window_stats_t *ws)
     if (w->n_temp == 0U) {
         ESP_LOGI(TAG,
                  "vib_rms_mg=%" PRIu32 " max=%" PRIu32 " duty=%" PRIu32 " temp=n/a windows=%" PRIu32 " drops=%" PRIu32
-                 " ledc_err=%" PRIu32 " stack_free=%u",
-                 w->rms_mg, ws->rms_max_mg, ws->duty, ws->windows, s_drops, ws->ledc_err, stack_free);
+                 " led_err=%" PRIu32 " state=%s stack_free=%u",
+                 w->rms_mg, ws->rms_max_mg, ws->duty, ws->windows, s_drops, s_led_err,
+                 monitor_fsm_state_name(monitor_fsm_state(&s_fsm)), stack_free);
         return;
     }
     /* Signed 0.01 degC as "-1.05" without float (same method as the sampler's report). */
@@ -95,9 +103,9 @@ static void log_windows(const window_stats_t *ws)
     const int32_t t_mag = (t < 0) ? -t : t;
     ESP_LOGI(TAG,
              "vib_rms_mg=%" PRIu32 " max=%" PRIu32 " duty=%" PRIu32 " temp=%s%" PRId32 ".%02" PRId32 " n=%" PRIu32
-             "/%" PRIu32 " windows=%" PRIu32 " drops=%" PRIu32 " ledc_err=%" PRIu32 " stack_free=%u",
+             "/%" PRIu32 " windows=%" PRIu32 " drops=%" PRIu32 " led_err=%" PRIu32 " state=%s stack_free=%u",
              w->rms_mg, ws->rms_max_mg, ws->duty, sign, t_mag / CENTI_PER_DEGREE, t_mag % CENTI_PER_DEGREE, w->n_accel,
-             w->n_temp, ws->windows, s_drops, ws->ledc_err, stack_free);
+             w->n_temp, ws->windows, s_drops, s_led_err, monitor_fsm_state_name(monitor_fsm_state(&s_fsm)), stack_free);
 }
 
 /* Milliseconds since boot from the FreeRTOS tick (1 tick = 1 ms, CONFIG_FREERTOS_HZ=1000). Both T09
@@ -142,23 +150,229 @@ static void feed_thresholds(const analysis_result_t *w)
     }
 }
 
-/* T10 step 5: log every button event; on every press edge toggle the green LED FIRST and only then log,
- * because the log line takes milliseconds. lat_us = contact -> event left the ISR (debounce + tick),
- * lat_led_us = contact -> LED pin changed (adds the queue and this task's wake-up): the §9 figure. */
-static void handle_button(const app_btn_evt_t *b)
+/* ---- T12: FSM + indicator (docs/fsm.md) ----------------------------------------------------------- */
+
+static fsm_level_t s_level = FSM_LVL_NORMAL; /* worst of vib / temp, as last told to the FSM */
+static uint8_t s_blue_duty;                  /* from the latest window (blue_duty_for) */
+static uint32_t s_idle_t0_ms;                /* RESTART_IDLE_TIMER; the 60 s IDLE_TIMEOUT itself comes in T16 */
+
+/* What the LED pins hold now, so a pin is written only when its level changes. */
+static indicator_leds_t s_leds_out;
+static bool s_leds_valid;
+
+/* LOG_EVENT is bit 0, so it runs first (T13: the black-box write, a few RAM stores). The serial
+ * line is only remembered here and printed after the LEDs are set: a log line costs milliseconds
+ * (T10: LED first, then log), and that time must not sit inside the §9 press -> LED latency. */
+typedef struct {
+    bool pending;
+    fsm_actions_t r;
+    fsm_event_t ev;
+    uint32_t t_ms;
+} state_log_t;
+static state_log_t s_state_log;
+
+static fsm_level_t worst_level(void)
 {
-    static bool green_on;
-    const btn_event_type_t type = b->ev.type;
-    const char *name = button_decoder_event_name(type);
-    if (type == BTN_ACK_PRESS || type == BTN_MODE_PRESS) {
-        green_on = !green_on;
-        (void)hal_gpio_led_set(PIN_LED_GREEN, green_on); /* TEMPORARY T10 feedback; T12's indicator owns green */
-        const int64_t t_led_us = hal_time_now_us();
-        ESP_LOGI(TAG, "btn %s t=%" PRIu32 " lat_us=%" PRId64 " lat_led_us=%" PRId64, name, now_ms(),
-                 b->t_isr_us - b->t_edge_us, t_led_us - b->t_edge_us);
-    } else {
-        ESP_LOGI(TAG, "btn %s t=%" PRIu32, name, now_ms());
+    const threshold_level_t w = (s_vib.level > s_temp.level) ? s_vib.level : s_temp.level;
+    switch (w) {
+    case LEVEL_ALARM:
+        return FSM_LVL_ALARM;
+    case LEVEL_WARNING:
+        return FSM_LVL_WARNING;
+    default:
+        return FSM_LVL_NORMAL;
     }
+}
+
+static const char *level_letter(fsm_level_t l)
+{
+    return (l == FSM_LVL_ALARM) ? "A" : (l == FSM_LVL_WARNING) ? "W" : "N";
+}
+
+/* Until T16: "deep sleep" = all LEDs off, wait for both buttons to be released (ADR-004 does the
+ * same before the real sleep: a held button would wake the chip at once), then a software
+ * restart, which comes back as BOOT -> NORMAL. Never in ALARM: the table has no such cell. */
+static void deep_sleep_stub(void)
+{
+    ESP_LOGW(TAG, "deep sleep is T16: LEDs off, restart after both buttons are released");
+    (void)hal_gpio_led_set(PIN_LED_GREEN, false);
+    (void)hal_gpio_led_set(PIN_LED_YELLOW, false);
+    (void)hal_gpio_led_set(PIN_LED_RED, false);
+    (void)hal_ledc_set_duty(0U);
+    for (;;) {
+        bool ack_high = false;
+        bool mode_high = false;
+        hal_gpio_button_read_both(PIN_BTN_ACK, PIN_BTN_MODE, &ack_high, &mode_high);
+        if (ack_high && mode_high) {
+            break; /* pull-up buttons: HIGH = released */
+        }
+        vTaskDelay(pdMS_TO_TICKS(APP_CONTROL_LOOP_MS));
+    }
+    vTaskDelay(pdMS_TO_TICKS(100)); /* let the last log line leave the UART */
+    hal_sys_restart();
+}
+
+/* The ONLY place that turns FSM actions into effects (TASKS.md T12 step 4). Bits run from bit 0
+ * upwards, which is the order monitor_fsm.h defines. Actions whose real code comes later only log. */
+static void apply(fsm_actions_t r, fsm_event_t ev, uint32_t t_ms)
+{
+    for (uint32_t bit = 1U; bit != 0U && bit <= FSM_ACT_ENTER_DEEP_SLEEP; bit <<= 1) {
+        if ((r.actions & bit) == 0U) {
+            continue;
+        }
+        switch ((fsm_action_t)bit) {
+        case FSM_ACT_LOG_EVENT:
+            /* T13: blackbox_add(state change) goes here. */
+            s_state_log = (state_log_t){.pending = true, .r = r, .ev = ev, .t_ms = t_ms};
+            break;
+        case FSM_ACT_SET_RATE_ACTIVE:
+            ESP_LOGI(TAG, "rate active (1 kHz; the real switch is T15)");
+            break;
+        case FSM_ACT_SET_RATE_STANDBY:
+            ESP_LOGI(TAG, "rate standby (10 Hz; the real switch is T15)");
+            break;
+        case FSM_ACT_RESTART_IDLE_TIMER:
+            s_idle_t0_ms = t_ms;
+            break;
+        case FSM_ACT_DUMP_BLACKBOX:
+            ESP_LOGI(TAG, "black-box dump: comes in T13");
+            break;
+        case FSM_ACT_SIMULATE_HANG:
+            ESP_LOGW(TAG, "simulated hang: comes in T14 (ignored for now)");
+            break;
+        case FSM_ACT_SIMULATE_CRASH:
+            ESP_LOGW(TAG, "simulated crash: comes in T14 (ignored for now)");
+            break;
+        case FSM_ACT_ENTER_DEEP_SLEEP:
+            if (s_state_log.pending) { /* print the SLEEP line before we stop */
+                ESP_LOGI(TAG, "state %s->%s ev=%s t=%" PRIu32, monitor_fsm_state_name(r.from),
+                         monitor_fsm_state_name(r.to), monitor_fsm_event_name(ev.type), t_ms);
+                s_state_log.pending = false;
+            }
+            deep_sleep_stub();
+            break;
+        default:
+            break;
+        }
+    }
+}
+
+static void fsm_event(fsm_event_t ev, uint32_t t_ms)
+{
+    apply(monitor_fsm_handle(&s_fsm, ev), ev, t_ms);
+}
+
+/* indicator -> pins. Called every loop pass (event or 10 ms timeout). Writes only what changed:
+ * a GPIO write is cheap, but LEDC is not (T09 read_max investigation), and the blue duty changes
+ * at most once per window. */
+static void refresh_leds(uint32_t t_ms)
+{
+    const indicator_overlay_t ovl = {.chord_held_ms = buttons_chord_held_ms()};
+    const indicator_leds_t l = indicator_update(&s_ind, monitor_fsm_state(&s_fsm), t_ms, s_blue_duty, ovl);
+    if (!s_leds_valid || l.green != s_leds_out.green) {
+        s_led_err += (hal_gpio_led_set(PIN_LED_GREEN, l.green) != ESP_OK);
+    }
+    if (!s_leds_valid || l.yellow != s_leds_out.yellow) {
+        s_led_err += (hal_gpio_led_set(PIN_LED_YELLOW, l.yellow) != ESP_OK);
+    }
+    if (!s_leds_valid || l.red != s_leds_out.red) {
+        s_led_err += (hal_gpio_led_set(PIN_LED_RED, l.red) != ESP_OK);
+    }
+    if (!s_leds_valid || l.blue_duty != s_leds_out.blue_duty) {
+        s_led_err += (hal_ledc_set_duty(l.blue_duty) != ESP_OK);
+    }
+    s_leds_out = l;
+    s_leds_valid = true;
+}
+
+static void print_state_log(void)
+{
+    if (!s_state_log.pending) {
+        return;
+    }
+    const state_log_t *sl = &s_state_log;
+    if (sl->ev.type == FSM_EV_LEVEL_CHANGED) {
+        ESP_LOGI(TAG, "state %s->%s ev=LEVEL_CHANGED(%s) t=%" PRIu32, monitor_fsm_state_name(sl->r.from),
+                 monitor_fsm_state_name(sl->r.to), level_letter(sl->ev.level), sl->t_ms);
+    } else {
+        ESP_LOGI(TAG, "state %s->%s ev=%s t=%" PRIu32, monitor_fsm_state_name(sl->r.from),
+                 monitor_fsm_state_name(sl->r.to), monitor_fsm_event_name(sl->ev.type), sl->t_ms);
+    }
+    s_state_log.pending = false;
+}
+
+/* Button event -> FSM event. MODE_PRESS has no FSM meaning (docs/fsm.md): press feedback only. */
+static bool fsm_event_for(btn_event_type_t type, fsm_event_type_t *out)
+{
+    switch (type) {
+    case BTN_ACK_PRESS:
+        *out = FSM_EV_ACK_PRESS;
+        return true;
+    case BTN_MODE_SHORT:
+        *out = FSM_EV_MODE_SHORT;
+        return true;
+    case BTN_MODE_DOUBLE:
+        *out = FSM_EV_MODE_DOUBLE;
+        return true;
+    case BTN_MODE_LONG:
+        *out = FSM_EV_MODE_LONG;
+        return true;
+    case BTN_CHORD_HANG:
+        *out = FSM_EV_CHORD_HANG;
+        return true;
+    case BTN_CHORD_CRASH:
+        *out = FSM_EV_CHORD_CRASH;
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* One button event. Order for §9: FSM + actions, LEDs, read the clock, THEN log.
+ * lat_us = first contact -> LED pins set (debounce + tick + queue + this task + FSM + indicator). */
+static void handle_button(const app_btn_evt_t *b, uint32_t t_ms)
+{
+    const btn_event_type_t type = b->ev.type;
+    const bool press = (type == BTN_ACK_PRESS || type == BTN_MODE_PRESS);
+    const fsm_state_t before = monitor_fsm_state(&s_fsm);
+
+    /* T13: blackbox_add(button) goes here, for every event, also the ignored ones (docs/fsm.md). */
+    if (press) {
+        indicator_note_press(&s_ind, t_ms); /* green restarts its ON phase: the visible reaction */
+    }
+    fsm_event_type_t fe;
+    if (fsm_event_for(type, &fe)) {
+        fsm_event((fsm_event_t){.type = fe, .level = FSM_LVL_NORMAL}, t_ms);
+    }
+    refresh_leds(t_ms);
+    const int64_t t_led_us = hal_time_now_us();
+
+    if (press) {
+        ESP_LOGI(TAG, "btn %s t=%" PRIu32 " state=%s->%s lat_us=%" PRId64 " isr_us=%" PRId64,
+                 button_decoder_event_name(type), t_ms, monitor_fsm_state_name(before),
+                 monitor_fsm_state_name(monitor_fsm_state(&s_fsm)), t_led_us - b->t_edge_us,
+                 b->t_isr_us - b->t_edge_us);
+    } else {
+        ESP_LOGI(TAG, "btn %s t=%" PRIu32, button_decoder_event_name(type), t_ms);
+    }
+}
+
+static void handle_window(const analysis_result_t *w, window_stats_t *ws, uint32_t t_ms)
+{
+    ws->windows++;
+    ws->last = *w;
+    if (w->rms_mg > ws->rms_max_mg) {
+        ws->rms_max_mg = w->rms_mg;
+    }
+    feed_thresholds(w);
+    const fsm_level_t lvl = worst_level();
+    if (lvl != s_level) {
+        s_level = lvl;
+        fsm_event((fsm_event_t){.type = FSM_EV_LEVEL_CHANGED, .level = lvl}, t_ms);
+    }
+    /* T08 step 4: every window (20 Hz), so the LED follows the vibration within 50 ms. */
+    s_blue_duty = (uint8_t)blue_duty_for(w->rms_mg);
+    ws->duty = s_blue_duty;
 }
 
 static void control_task(void *arg)
@@ -175,39 +389,33 @@ static void control_task(void *arg)
         ESP_LOGE(TAG, "thresholds out of order in app_config.h: no levels");
     }
 
+    const indicator_cfg_t icfg = {.hang_ms = APP_BTN_HANG_MS, .crash_ms = APP_BTN_CRASH_MS};
+    indicator_init(&s_ind, &icfg);
+    monitor_fsm_init(&s_fsm);
+    /* T16 sends WAKE here after a deep-sleep wake; T14 starts the reset-code overlay. */
+    fsm_event((fsm_event_t){.type = FSM_EV_BOOT, .level = FSM_LVL_NORMAL}, now_ms());
+
     while (1) {
         app_evt_t evt;
-        /* 10 ms timeout: nothing to do yet without an event, but T12 runs the LED patterns here. */
-        if (xQueueReceive(s_evt_q, &evt, pdMS_TO_TICKS(APP_CONTROL_LOOP_MS)) != pdTRUE) {
-            continue;
-        }
+        /* 10 ms timeout: with no event the pass still refreshes the LED patterns below. */
+        const bool got = (xQueueReceive(s_evt_q, &evt, pdMS_TO_TICKS(APP_CONTROL_LOOP_MS)) == pdTRUE);
+        const uint32_t t = now_ms();
 
-        switch (evt.type) {
-        case EVT_WINDOW:
-            ws.windows++;
-            ws.last = evt.window;
-            if (evt.window.rms_mg > ws.rms_max_mg) {
-                ws.rms_max_mg = evt.window.rms_mg;
+        if (got && evt.type == EVT_BUTTON) {
+            handle_button(&evt.button, t); /* sets the LEDs itself, before its log line */
+        } else {
+            if (got && evt.type == EVT_WINDOW) {
+                handle_window(&evt.window, &ws, t);
             }
-            /* T08 step 4: every window (20 Hz), so the LED follows the vibration within 50 ms.
-             * Only this task touches LEDC (the driver is not thread-safe, hal_ledc.h). */
-            feed_thresholds(&evt.window);
-            ws.duty = blue_duty_for(evt.window.rms_mg);
-            if (hal_ledc_set_duty(ws.duty) != ESP_OK) {
-                ws.ledc_err++;
-            }
+            refresh_leds(t);
+        }
+        print_state_log();
+
+        if (ws.windows >= APP_CONTROL_LOG_EVERY_WINDOWS) {
             /* Counting windows, not reading a clock: 20 windows = 1000 samples = 1 s of MPU time. */
-            if (ws.windows >= APP_CONTROL_LOG_EVERY_WINDOWS) {
-                log_windows(&ws);
-                log_tick_stats();
-                ws = (window_stats_t){0};
-            }
-            break;
-        case EVT_BUTTON:
-            handle_button(&evt.button);
-            break;
-        default:
-            break;
+            log_windows(&ws);
+            log_tick_stats();
+            ws = (window_stats_t){0};
         }
     }
 }

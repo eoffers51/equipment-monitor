@@ -36,6 +36,9 @@
  * T10: a 1 kHz gptimer tick (main/buttons.c, core 0) samples both buttons into the button_decoder and
  *      sends each event to the control task, which logs it with its latency and toggles the green LED
  *      on every press edge (temporary feedback until T12).
+ * T12: the control task runs the device FSM (monitor_fsm, docs/fsm.md): window levels and button
+ *      events in, actions out through apply(); `indicator` turns the state + time into the four LED
+ *      levels every loop pass (10 ms). Logs `state A->B ev=...` and, per press, `lat_us` = contact -> LED.
  */
 
 #include <inttypes.h>
@@ -184,8 +187,7 @@ static bool mpu6050_bringup(void)
     ESP_LOGI(TAG_MPU6050,
              "pwr_mgmt_1=0x%02x config=0x%02x smplrt_div=0x%02x accel_config=0x%02x int_pin_cfg=0x%02x "
              "int_enable=0x%02x",
-             setup.pwr_mgmt_1, setup.config, setup.smplrt_div, setup.accel_config, setup.int_pin_cfg,
-             setup.int_enable);
+             setup.pwr_mgmt_1, setup.config, setup.smplrt_div, setup.accel_config, setup.int_pin_cfg, setup.int_enable);
     if (err != ESP_OK) {
         ESP_LOGW(TAG_MPU6050, "setup: %s, no vibration", esp_err_to_name(err));
         return false;

@@ -1,0 +1,928 @@
+<title>T12 FSM in C</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: one reading column, same look as T06-T11; the page goes table in C -> walker on the learner's own table -> LEDs from time -> the control loop -> the test plan */
+:root {
+  --bg: #f3f5f8; --panel: #ffffff; --fg: #18202b; --muted: #5a6676; --line: #d5dbe4;
+  --accent: #1f4fa8; --accent-soft: #e3ebf8; --hot: #b45a00; --hot-soft: #fbeedd; --ok: #1d7a46; --ok-soft: #e1f2e8;
+  --bus: #6b3fa0; --bus-soft: #efe6f8;
+  --warn: #8a6200; --warn-soft: #fbf0cc; --alarm: #b3261e; --alarm-soft: #fbe4e2; --led-off: #c9d1dc;
+  --led-g: #1f9d55; --led-y: #d9a400; --led-r: #d0302a; --led-b: #2a6fdb;
+  --display: "Space Grotesk", "Segoe UI", sans-serif; --body: "IBM Plex Sans", "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0f141b; --panel: #171e28; --fg: #e3e8ef; --muted: #96a2b3; --line: #2b3646;
+  --accent: #7ea6ef; --accent-soft: #1c2a43; --hot: #f0a04b; --hot-soft: #3a2a17; --ok: #5cc98a; --ok-soft: #173326;
+  --bus: #b892ec; --bus-soft: #2c2140;
+  --warn: #e8c14a; --warn-soft: #362d12; --alarm: #ff8a80; --alarm-soft: #3d1e1c; --led-off: #34404f;
+  --led-g: #4fd88a; --led-y: #f2cc4a; --led-r: #ff6b62; --led-b: #6ea2ff; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #0f141b; --panel: #171e28; --fg: #e3e8ef; --muted: #96a2b3; --line: #2b3646;
+  --accent: #7ea6ef; --accent-soft: #1c2a43; --hot: #f0a04b; --hot-soft: #3a2a17; --ok: #5cc98a; --ok-soft: #173326;
+  --bus: #b892ec; --bus-soft: #2c2140;
+  --warn: #e8c14a; --warn-soft: #362d12; --alarm: #ff8a80; --alarm-soft: #3d1e1c; --led-off: #34404f;
+  --led-g: #4fd88a; --led-y: #f2cc4a; --led-r: #ff6b62; --led-b: #6ea2ff; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font: 16px/1.55 var(--body); }
+.wrap { max-width: 920px; margin: 0 auto; padding-block: 32px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 28px; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; }
+h1 { font-size: 2rem; } h2 { font-size: 1.35rem; } h3 { font-size: 1.05rem; }
+p { margin: 0; max-width: 68ch; }
+ul, ol { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 6px; }
+.eyebrow { font: 600 .75rem var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 22px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+code, .mono { font-family: var(--mono); font-size: .92em; }
+pre { margin: 0; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; overflow-x: auto; font: .82rem/1.5 var(--mono); }
+pre .c { color: var(--muted); } pre .k { color: var(--accent); } pre .h { color: var(--hot); font-weight: 600; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; font-variant-numeric: tabular-nums; width: 100%; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: .8rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+td code { white-space: nowrap; }
+.note { color: var(--muted); font-size: .9rem; }
+.concepts { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.concept { border: 1px solid var(--line); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.concept b { font-family: var(--display); font-size: 1.02rem; }
+.done li { list-style: none; position: relative; }
+.done ul { padding-left: 1.6em; }
+.done li::before { content: ""; position: absolute; left: -1.5em; top: .3em; width: .9em; height: .9em; border: 2px solid var(--accent); border-radius: 3px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.btn { font: 500 .85rem var(--mono); border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 6px; padding: 6px 10px; cursor: pointer; }
+.btn[aria-pressed="true"] { background: var(--accent); color: var(--panel); border-color: var(--accent); }
+.btn.ev { border-color: var(--accent); }
+.btn.hotb { border-color: var(--hot); color: var(--hot); }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--hot); outline-offset: 2px; }
+select { font: 500 .85rem var(--mono); border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 6px; padding: 5px 7px; max-width: 100%; }
+label { font-size: .92rem; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+figure { margin: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+figcaption { color: var(--muted); font-size: .9rem; max-width: 72ch; }
+.chip { font: 500 .8rem var(--mono); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; background: var(--bg); white-space: nowrap; }
+.chip.st { border-color: var(--accent); color: var(--accent); }
+.chip.ac { border-color: var(--bus); color: var(--bus); }
+/* options */
+.opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.opt { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: .93rem; }
+.opt b { font-family: var(--display); }
+.opt .pro { color: var(--ok); } .opt .con { color: var(--hot); }
+.trap { border: 2px solid var(--alarm); background: var(--alarm-soft); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.trap h3 { color: var(--alarm); }
+/* walker */
+.walk { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.panel2 { border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.panel2 > span, .lbl { font: 600 .72rem var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.statusbar { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.stat > span { font: 600 .68rem var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.stat b { font: 600 1.05rem var(--mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.lookup { font: .85rem/1.5 var(--mono); border-left: 3px solid var(--accent); padding: 4px 12px; overflow-wrap: anywhere; }
+.bits { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; }
+.bit { border: 1px solid var(--line); border-radius: 6px; padding: 4px 2px; display: flex; flex-direction: column; align-items: center; gap: 2px; font-family: var(--mono); min-width: 0; }
+.bit .n { font-size: .66rem; color: var(--muted); }
+.bit .v { font-size: 1.15rem; font-weight: 600; }
+.bit .a { font-size: .6rem; color: var(--muted); text-align: center; line-height: 1.15; overflow-wrap: anywhere; }
+.bit.on { border-color: var(--bus); background: var(--bus-soft); }
+.bit.on .v { color: var(--bus); }
+.trace { font: .82rem/1.6 var(--mono); margin: 0; padding-left: 1.4em; gap: 2px; }
+.trace .nr { color: var(--hot); }
+.logbox { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: .78rem/1.6 var(--mono); min-height: 5em; max-height: 11em; overflow: auto; white-space: pre-wrap; }
+.ftab td, .ftab th { font-size: .76rem; padding: 5px 6px; }
+.ftab td { font-family: var(--mono); min-width: 92px; }
+.ftab td.ign, .ftab span.ign { color: var(--muted); font-style: italic; }
+.ftab .hit { background: var(--accent-soft); outline: 2px solid var(--accent); outline-offset: -2px; }
+.ftab span.lv { display: block; padding: 1px 2px; border-radius: 3px; }
+.ftab tr.cur th { color: var(--accent); }
+/* LEDs */
+.leds { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; }
+.ledw { display: flex; align-items: center; gap: 8px; font: .82rem var(--mono); }
+.led { width: 22px; height: 22px; border-radius: 50%; background: var(--led-off); border: 2px solid var(--line); display: inline-block; position: relative; overflow: hidden; flex: none; }
+.led::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--c); opacity: var(--lv, 0); }
+.led.lit { box-shadow: 0 0 12px var(--c); }
+.led.g { --c: var(--led-g); } .led.r { --c: var(--led-r); }
+.formula { font-family: var(--mono); font-size: .84rem; border-left: 3px solid var(--accent); padding: 6px 12px; display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; }
+.ctlgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; align-items: end; }
+.ctl { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ctl > span { font: 600 .7rem var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+/* svg */
+svg { display: block; max-width: 100%; height: auto; }
+svg text { fill: var(--fg); font-family: var(--mono); font-size: 13px; }
+svg .mut { fill: var(--muted); }
+svg .sm { font-size: 11px; }
+svg .box { fill: var(--panel); stroke: var(--fg); stroke-width: 1.4; }
+svg .lowbox { fill: var(--bg); stroke: var(--muted); stroke-width: 1.4; }
+svg .actbox { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.4; }
+svg .hotbox { fill: var(--hot-soft); stroke: var(--hot); stroke-width: 2.2; }
+svg .flow { stroke: var(--fg); stroke-width: 1.4; fill: none; }
+svg .dash { stroke: var(--muted); stroke-width: 1.3; stroke-dasharray: 5 4; fill: none; }
+svg .ah { fill: var(--fg); } svg .ahm { fill: var(--muted); } svg .aho { fill: var(--hot); }
+svg .t-acc { fill: var(--accent); } svg .t-hot { fill: var(--hot); } svg .t-bus { fill: var(--bus); }
+svg .grid { stroke: var(--line); stroke-width: 1; }
+svg .wave { stroke-width: 2.2; fill: none; }
+svg .lane-g { stroke: var(--led-g); } svg .lane-r { stroke: var(--led-r); }
+svg .cursor { stroke: var(--fg); stroke-width: 1.5; }
+svg .t0 { stroke: var(--hot); stroke-width: 1.5; stroke-dasharray: 4 3; }
+svg .pause { fill: var(--hot-soft); }
+svg .pass { fill: var(--accent); }
+svg .win { fill: var(--bus); }
+svg .press { fill: var(--hot); }
+svg .wait { stroke: var(--line); stroke-width: 6; }
+/* tests */
+.cgrid { display: grid; grid-template-columns: 90px repeat(12, minmax(18px, 1fr)); gap: 3px; font: .66rem var(--mono); min-width: 520px; }
+.cgrid .h { color: var(--muted); text-align: center; white-space: nowrap; overflow: hidden; }
+.cgrid .rh { color: var(--fg); font-weight: 600; white-space: nowrap; }
+.cell { height: 20px; border-radius: 3px; border: 1px solid var(--line); }
+.cell.tr { background: var(--accent); border-color: var(--accent); }
+.cell.sy { background: var(--bus-soft); border-color: var(--bus); }
+.cell.ig { background: var(--bg); }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font: .82rem var(--mono); color: var(--muted); align-items: center; }
+.legend i { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: middle; margin-right: 6px; border: 1px solid var(--line); }
+.sumtab td:last-child, .sumtab th:last-child { text-align: right; }
+.strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.strip .arrow { display: flex; flex-direction: column; align-items: center; font: .7rem/1.2 var(--mono); color: var(--muted); padding: 0 2px; }
+.strip .arrow b { color: var(--bus); font-weight: 500; }
+.predict-box { border: 2px solid var(--accent); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.choice { display: flex; flex-wrap: wrap; gap: 8px; }
+.choice label { border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer; font-family: var(--mono); font-size: .88rem; }
+.choice input { margin-right: 6px; accent-color: var(--accent); }
+.reveal { font-size: .93rem; border-left: 3px solid var(--accent); padding: 4px 12px; max-width: 72ch; }
+.steptext { font-size: .93rem; border-left: 3px solid var(--hot); padding: 4px 12px; min-height: 3.2em; max-width: 76ch; }
+.turn { background: var(--hot-soft); border-color: var(--hot); }
+.turn ol { gap: 10px; }
+@media (max-width: 680px) { .walk { grid-template-columns: 1fr; } h1 { font-size: 1.6rem; } section { padding: 16px; } }
+@media (prefers-reduced-motion: no-preference) { .btn { transition: background .1s, border-color .1s; } }
+</style>
+
+<div class="wrap">
+  <header style="display:flex;flex-direction:column;gap:8px">
+    <span class="eyebrow">Equipment Monitor · T12 · §3 States · §4 Buttons · §5 LEDs · §9 20 ms</span>
+    <h1>Your paper table becomes a C table</h1>
+    <p>In T11 you filled the table in <code>docs/fsm.md</code>. In T12 it turns into code. <code>monitor_fsm</code> looks up one cell per event. <code>indicator</code> turns the state and the time into four LED levels. The control task glues them to the hardware. Then you measure the button latency again, now through the whole chain.</p>
+    <p class="note">The walker on this page runs <i>your</i> T11 table. The C excerpts come from <code>components/monitor_fsm/monitor_fsm.c</code> and <code>components/indicator/indicator.c</code> as they stand after checkpoint 1.</p>
+  </header>
+
+  <section>
+    <span class="eyebrow">Three new ideas</span>
+    <div class="concepts">
+      <div class="concept"><b>A table you index</b><span>A <code>const</code> 2-D array holds one cell per state and event. <code>handle()</code> reads one cell. It has no <code>if</code> chain.</span></div>
+      <div class="concept"><b>Actions as bits</b><span>One <code>uint32_t</code> holds all the actions of a cell, one bit each. <code>apply()</code> tests the bits from bit 0 upward, so the bit number is the run order.</span></div>
+      <div class="concept"><b>LEDs from the clock</b><span>The indicator does not keep a blink timer. It computes "on or off" from <code>now_ms</code> each time you call it. The same inputs always give the same LEDs.</span></div>
+    </div>
+  </section>
+
+  <!-- 1. table in C -->
+  <section id="table-c">
+    <span class="eyebrow">Mechanism 1 · the table in C</span>
+    <h2>Name the cell, write its value</h2>
+    <p>A cell holds two things: the next state and the action set. One struct type is enough. The table is an array of these structs, <code>FSM_STATE_COUNT</code> rows by <code>FSM_EVENT_COUNT</code> columns.</p>
+    <pre><span class="c">/* components/monitor_fsm/monitor_fsm.c (excerpt) */</span>
+<span class="k">typedef struct</span> {
+    bool             change;  <span class="c">/* false: stay in the current state (next is not used) */</span>
+    fsm_state_t      next;    <span class="c">/* the new state when change is true */</span>
+    fsm_action_set_t actions;
+} fsm_cell_t;
+
+<span class="k">#define</span> GO(state, acts) {.change = true, .next = (state), .actions = (acts)}
+<span class="k">#define</span> STAY(acts)       {.change = false, .next = FSM_ST_NORMAL, .actions = (acts)}
+
+<span class="c">/* Every event except LEVEL_CHANGED. Cells left out are ignored (all zero). */</span>
+<span class="k">static const</span> fsm_cell_t s_table[FSM_STATE_COUNT][FSM_EVENT_COUNT] = {
+    <span class="h">[FSM_ST_NORMAL]</span> = {
+        <span class="h">[FSM_EV_MODE_SHORT]</span>  = GO(FSM_ST_STANDBY, LOG | RATE_STBY | IDLE),
+        [FSM_EV_MODE_DOUBLE] = STAY(DUMP),
+        <span class="c">/* ... */</span>
+    },
+    <span class="c">/* ... the other rows of docs/fsm.md ... */</span>
+};</pre>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Piece</th><th>What it does</th><th>Why here</th></tr></thead>
+        <tbody>
+          <tr><td><code>[row] = { [col] = ... }</code></td><td>A <b>designated initializer</b>, nested: the outer one names the row, the inner one the cell. The order of the lines does not matter.</td><td>Each line reads like one cell of your paper table. You cannot shift a row by one by accident, as you can with a plain list.</td></tr>
+          <tr><td><code>GO()</code> / <code>STAY()</code></td><td>Function-like macros. The preprocessor pastes the braces and field names in before the compiler runs. <code>LOG</code>, <code>IDLE</code> … are short names for the <code>FSM_ACT_*</code> bits, defined only inside this file.</td><td>A <code>const</code> initializer must be a constant, so a function call cannot go here. The macro keeps each cell on one line, like the paper cell "STANDBY / ...".</td></tr>
+          <tr><td><code>static const</code></td><td>The table is fixed at build time. The linker puts it in flash (<code>.rodata</code>), not in RAM. A write to it does not compile.</td><td>No code can change a transition at run time by mistake.</td></tr>
+          <tr><td><code>[FSM_STATE_COUNT]</code></td><td>The <code>*_COUNT</code> sentinel at the end of each enum sizes the array.</td><td>Add a state to the enum and the table grows with it.</td></tr>
+          <tr><td><code>assert(ev.type &lt; FSM_EVENT_COUNT)</code></td><td>Stops the program if an index is out of range.</td><td>An index past the end reads memory behind the table. C does not check it for you.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <h3>The action set, bit by bit</h3>
+    <p>The example cell ORs three action bits. Here are the real values from <code>monitor_fsm.h</code>:</p>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Name</th><th>Definition</th><th>Hex</th><th>Binary (bit 7 … bit 0)</th></tr></thead>
+        <tbody>
+          <tr><td><code>FSM_ACT_SET_RATE_STANDBY</code></td><td><code>1U &lt;&lt; 2</code></td><td><code>0x04</code></td><td><code>0000 0100</code></td></tr>
+          <tr><td><code>FSM_ACT_RESTART_IDLE_TIMER</code></td><td><code>1U &lt;&lt; 3</code></td><td><code>0x08</code></td><td><code>0000 1000</code></td></tr>
+          <tr><td><code>FSM_ACT_LOG_EVENT</code></td><td><code>1U &lt;&lt; 0</code></td><td><code>0x01</code></td><td><code>0000 0001</code></td></tr>
+          <tr><td><b>OR of the three</b> (set bits)</td><td><code>a | b | c</code></td><td><code>0x0D</code></td><td><code>0000 1101</code></td></tr>
+          <tr><td>Test bit 3: <code>0x0D &amp; FSM_ACT_RESTART_IDLE_TIMER</code></td><td>AND keeps only bit 3</td><td><code>0x08</code></td><td><code>0000 1000</code> ≠ 0 → run it</td></tr>
+          <tr><td>Test bit 4: <code>0x0D &amp; FSM_ACT_DUMP_BLACKBOX</code></td><td>AND keeps only bit 4</td><td><code>0x00</code></td><td><code>0000 0000</code> = 0 → skip</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">The paper cell lists <code>LOG_EVENT</code> last (the code writes it first, which changes nothing). The bits do not care about the order you write them in. <code>apply()</code> runs bit 0 first, so <code>LOG_EVENT</code> runs first. The header chose that on purpose: the log holds the cause before a hang, a crash or deep sleep.</p>
+
+    <div class="trap">
+      <span class="eyebrow" style="color:var(--alarm)">The trap</span>
+      <h3>A cell you leave out is not "ignored". It is NORMAL.</h3>
+      <p>C fills every cell you do not name with zero bytes (C11 §6.7.9: "initialized implicitly the same as objects that have static storage duration"). A zero cell is <code>{ .next = 0, .actions = 0 }</code>. And <code>0</code> is not "stay". In <code>monitor_fsm.h</code>, <code>FSM_ST_NORMAL = 0</code>.</p>
+      <p>Pick a cell you marked "ignored" and leave out of the C table. See what a plain <code>f-&gt;state = cell.next;</code> does with it:</p>
+      <div class="row" id="trapBtns">
+        <button class="btn" type="button" data-s="WARNING" data-e="ACK_PRESS">WARNING × ACK_PRESS</button>
+        <button class="btn" type="button" data-s="ALARM" data-e="MODE_SHORT">ALARM × MODE_SHORT</button>
+        <button class="btn" type="button" data-s="ALARM_ACK" data-e="MODE_LONG">ALARM_ACK × MODE_LONG</button>
+        <button class="btn" type="button" data-s="STANDBY" data-e="BOOT">STANDBY × BOOT</button>
+      </div>
+      <div class="lookup" id="trapOut" aria-live="polite">Pick a cell.</div>
+      <p class="note" id="trapCount"></p>
+    </div>
+
+    <h3>Four ways out. Checkpoint 1 chose A.</h3>
+    <div class="opts">
+      <div class="opt" style="border:2px solid var(--ok)"><span class="chip" style="align-self:flex-start;border-color:var(--ok);color:var(--ok)">chosen in checkpoint 1</span><b>A · A <code>change</code> flag in the cell</b><span>Add <code>bool change;</code>. Only cells with a state change set <code>.change = true</code>, through <code>GO()</code>. <code>STAY()</code> sets it false. A zero cell then means "stay, no action" by itself.</span><span class="pro">+ every omitted cell is safe; "stay / actions" cells need no real <code>.next</code></span><span class="con">− one more field; a transition written by hand without <code>GO()</code> could forget the flag (the per-cell host tests catch that)</span></div>
+      <div class="opt"><b>B · Treat {0, 0} as ignored</b><span>In <code>handle()</code>: if <code>next == 0 &amp;&amp; actions == 0</code>, keep the state.</span><span class="pro">+ no new field</span><span class="con">− a real "go to NORMAL with no actions" cell can never exist; "stay / actions" cells must still write <code>.next</code> = their own state</span></div>
+      <div class="opt"><b>C · Write every cell</b><span>All cells, ignored ones too, with <code>.next</code> = the row's own state. A small macro can shorten the line.</span><span class="pro">+ the C table is your paper table, 1 to 1</span><span class="con">− long; one forgotten cell is the trap again, so a host test must check every ignored cell</span></div>
+      <div class="opt"><b>D · Make 0 mean nothing</b><span>Start the state enum at 1, or add a "stay" value at 0.</span><span class="pro">+ the zero cell is never a real state</span><span class="con">− the header is fixed (<code>FSM_ST_NORMAL = 0</code>), so this changes the API; "stay" then is a state value that is not a state</span></div>
+    </div>
+    <p class="note">B, C and D stay here as alternatives. The host test for ignored cells (section 5) is what proves the choice works.</p>
+
+    <h3>LEVEL_CHANGED needs one more index</h3>
+    <p>Nine of your ten columns give one answer per state. <code>LEVEL_CHANGED</code> gives three: one for N, one for W, one for A. A 2-D cell cannot hold three answers. Three options; checkpoint 1 chose B.</p>
+    <div class="opts">
+      <div class="opt"><b>A · A third dimension</b><code>s_table[S][E][FSM_LEVEL_COUNT]</code><span>6 × 10 × 3 = 180 cells. For 9 events the level index means nothing, so you fill three copies or always use <code>[0]</code>.</span><span class="pro">+ one lookup for every event</span><span class="con">− 120 cells that only repeat others</span></div>
+      <div class="opt" style="border:2px solid var(--ok)"><span class="chip" style="align-self:flex-start;border-color:var(--ok);color:var(--ok)">chosen in checkpoint 1</span><b>B · A small second table</b><code>s_level_table[S][FSM_LEVEL_COUNT]</code><span>6 × 3 = 18 cells. <code>handle()</code> picks the table: <code>LEVEL_CHANGED</code> → <code>s_level_table[state][level]</code>, else <code>s_table[state][type]</code>.</span><span class="pro">+ same cell type, same designated initializers</span><span class="con">− one <code>if</code>; the <code>LEVEL_CHANGED</code> column in <code>s_table</code> stays unused</span></div>
+      <div class="opt"><b>C · A small function</b><code>level_cell(state, level)</code><span>A <code>switch</code> on the state returns the cell for that level.</span><span class="pro">+ can express rules like "any level ≠ NORMAL leaves STANDBY"</span><span class="con">− logic outside the table; the table no longer shows every answer</span></div>
+    </div>
+    <pre><span class="c">/* monitor_fsm_handle(), after the range check (excerpt) */</span>
+<span class="k">const</span> fsm_cell_t *cell = (ev.type == FSM_EV_LEVEL_CHANGED) ? &amp;s_level_table[f-&gt;state][ev.level]
+                                                           : &amp;s_table[f-&gt;state][ev.type];
+<span class="k">if</span> (cell-&gt;change) {
+    f-&gt;state = cell-&gt;next;
+    out.to = cell-&gt;next;
+}
+out.actions = cell-&gt;actions;</pre>
+    <p class="note">The <code>LEVEL_CHANGED</code> column of <code>s_table</code> stays all zero and is never read. Size check: with the flag a cell is 12 bytes on ESP-IDF's GCC (1-byte <code>bool</code> + 3 padding bytes, 4-byte enum, 4-byte <code>uint32_t</code>). 60 + 18 cells = 936 bytes; option A would be 180 × 12 = 2160 bytes. All of it sits in flash, so size is not what decided here. Readability did.</p>
+  </section>
+
+  <!-- 2. walker -->
+  <section id="walker">
+    <span class="eyebrow">Mechanism 2 · your table, running</span>
+    <h2>Event walker</h2>
+    <p>This runs the table from <code>docs/fsm.md</code>. Send an event. The page looks up one cell, moves to the next state, shows the action set as 8 bits, and lists what <code>apply()</code> runs, from bit 0 up. It starts like <code>monitor_fsm_init()</code>: in <code>SLEEP</code>, waiting for <code>BOOT</code> or <code>WAKE</code>.</p>
+    <div class="row" id="evBtns" aria-label="events"></div>
+    <div class="row">
+      <label for="stSel">or jump to state</label>
+      <select id="stSel"></select>
+      <button class="btn" type="button" id="wInit">monitor_fsm_init()</button>
+    </div>
+    <div class="walk">
+      <div class="panel2">
+        <span>Lookup</span>
+        <div class="statusbar">
+          <div class="stat"><span>from</span><b id="wFrom">–</b></div>
+          <div class="stat"><span>event</span><b id="wEv">–</b></div>
+          <div class="stat"><span>to</span><b id="wTo">SLEEP</b></div>
+        </div>
+        <div class="lookup" id="wLook">Send an event.</div>
+        <span class="lbl">actions (bit 7 … bit 0)</span>
+        <div class="bits" id="wBits"></div>
+        <div class="lookup" id="wHex">actions = 0x00 = 0b00000000</div>
+      </div>
+      <div class="panel2">
+        <span>apply(), in bit order</span>
+        <ol class="trace" id="wTrace"><li class="note">nothing yet</li></ol>
+        <span>history</span>
+        <div class="logbox" id="wLog" aria-live="polite">state = SLEEP (monitor_fsm_init)</div>
+      </div>
+    </div>
+    <div class="scroll">
+      <table class="ftab" id="wTable"></table>
+    </div>
+    <p class="note">"Real handler in Txx" says where the action gets its full code. In T12, <code>apply()</code> already sees every bit; the later tasks fill in what it does.</p>
+  </section>
+
+  <!-- 3. indicator -->
+  <section id="indicator">
+    <span class="eyebrow">Mechanism 3 · LEDs from time</span>
+    <h2>phase = (now_ms − t0) % period</h2>
+    <p>The indicator gets <code>now_ms</code> on every call. It computes where in the blink period that moment falls. ON comes first: the LED is on while the phase is below the ON time. Each blink has its own origin:</p>
+    <ul>
+      <li><b>Green</b> uses <code>green_t0_ms</code>. A press calls <code>indicator_note_press()</code>, which moves it to now, so green starts a fresh ON phase.</li>
+      <li><b>Red in ALARM</b> uses <code>state_t0_ms</code>. <code>indicator_update()</code> compares the state with <code>last_state</code>; when it differs, it sets <code>state_t0_ms = now_ms</code>. So the red blink starts ON at the moment ALARM is entered.</li>
+    </ul>
+    <div class="ctlgrid">
+      <div class="ctl"><span id="nowLbl">now_ms = 0</span><input type="range" id="nowR" min="0" max="4000" step="1" value="1730" aria-label="now_ms"></div>
+      <div class="ctl"><span>green_t0_ms = <b id="t0Lbl">0</b></span>
+        <div class="row"><button class="btn hotb" type="button" id="pressB">press now: indicator_note_press()</button><button class="btn" type="button" id="t0Reset">green_t0_ms = 0</button></div></div>
+      <div class="ctl"><span>state_t0_ms (red) = <b id="rT0Lbl">0</b></span>
+        <div class="row"><button class="btn hotb" type="button" id="alarmB">enter ALARM now</button><button class="btn" type="button" id="rT0Reset">state_t0_ms = 0</button></div></div>
+    </div>
+    <figure>
+      <div class="scroll"><svg id="indSvg" viewBox="0 0 900 200" role="img" aria-label="Three LED patterns over 4 seconds: green 500/500 and 100/1900 from green_t0_ms, red 100/100 from state_t0_ms, with the now_ms cursor"></svg></div>
+      <figcaption>A press shifts both green rows (<code>green_t0_ms</code>). Entering ALARM shifts the red row (<code>state_t0_ms</code>): <code>red = ((now_ms − state_t0_ms) % 200) &lt; 100</code>. A press does not move red, and entering ALARM does not move green. Periods are the <code>INDICATOR_*_MS</code> defines in <code>indicator.h</code>, from the LED table in <code>docs/fsm.md</code>.</figcaption>
+    </figure>
+    <div class="leds">
+      <span class="ledw"><i class="led g" id="lG1"></i>green, active 500/500</span>
+      <span class="ledw"><i class="led g" id="lG2"></i>green, STANDBY 100/1900</span>
+      <span class="ledw"><i class="led r" id="lR"></i>red, ALARM 100/100</span>
+    </div>
+    <div class="formula" id="indF"></div>
+    <h3>Why unsigned subtraction</h3>
+    <p><code>now_ms</code> is a <code>uint32_t</code>. It wraps to 0 after 2<sup>32</sup> ms, about 49.7 days. The device must run for months, so the wrap will happen. Unsigned subtraction still gives the right distance:</p>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Quantity</th><th>Value</th><th>Note</th></tr></thead>
+        <tbody>
+          <tr><td><code>t0</code> (press, just before the wrap)</td><td><code>4294967291</code> = <code>0xFFFFFFFB</code></td><td>5 ms before the wrap</td></tr>
+          <tr><td><code>now_ms</code> (just after the wrap)</td><td><code>5</code> = <code>0x00000005</code></td><td>the counter went past 0</td></tr>
+          <tr><td><code>now_ms − t0</code> in <code>uint32_t</code></td><td><code>10</code> = <code>0x0000000A</code></td><td>the math is modulo 2<sup>32</sup>: 5 − 4294967291 + 4294967296 = 10</td></tr>
+          <tr><td><code>10 % 1000</code></td><td><code>10</code> → on</td><td>green is 10 ms into its ON phase, as it should be</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>Reset-code overlay: N red flashes</h3>
+    <p>After a fault reset the red LED flashes <code>esp_reset_reason()</code> times (ADR-003). T14 fixes the timing: <b>200 ms on / 300 ms off, then a 1 s pause, once</b>. The overlay owns only red. Step the time and count.</p>
+    <ul>
+      <li><b>Decided:</b> the pause comes after the last 300 ms off. The whole code takes N × 500 + 1000 ms, then <code>reset_code_red()</code> clears it (shown once).</li>
+      <li><b>Decided:</b> the chord overlay wins over the reset code. <code>indicator_update()</code> applies the chord last, because it shows what the operator is doing right now.</li>
+    </ul>
+    <div class="ctlgrid">
+      <div class="ctl"><span>flashes (reset reason)</span>
+        <select id="rcN"><option value="4">4 · PANIC</option><option value="5">5 · INT_WDT</option><option value="6" selected>6 · TASK_WDT</option><option value="7">7 · WDT</option><option value="9">9 · BROWNOUT</option></select></div>
+      <div class="ctl"><span id="rcLbl">now_ms − reset_t0 = 0</span><input type="range" id="rcR" min="0" max="5000" step="10" value="0" aria-label="time since reset_t0"></div>
+      <div class="ctl"><span>step</span><div class="row"><button class="btn" type="button" id="rcM">−50 ms</button><button class="btn" type="button" id="rcP">+50 ms</button><button class="btn" type="button" id="rcE">next edge</button></div></div>
+    </div>
+    <figure>
+      <div class="scroll"><svg id="rcSvg" viewBox="0 0 900 110" role="img" aria-label="Red LED reset-code sequence: N flashes of 200 ms on and 300 ms off, then a 1 s pause, then the state pattern"></svg></div>
+      <figcaption>Shaded: the 1 s pause after the last 300 ms off, red still owned by the overlay. After it, red goes back to the state pattern (here <code>NORMAL</code>: off). Formula from <code>reset_code_red()</code> in <code>indicator.c</code>.</figcaption>
+    </figure>
+    <div class="row"><span class="ledw"><i class="led r" id="lRc"></i><span id="rcState">overlay: flash 1 of 6, on</span></span></div>
+    <div class="formula" id="rcF"></div>
+  </section>
+
+  <!-- 4. control loop -->
+  <section id="loop">
+    <span class="eyebrow">Mechanism 4 · the control loop</span>
+    <h2>One pass: queue → thresholds → FSM → apply() → indicator → HAL</h2>
+    <p>The control task blocks in <code>xQueueReceive()</code> with a 10 ms timeout (<code>APP_CONTROL_LOOP_MS</code>). Each pass handles at most one event. Every pass, event or timeout, ends with <code>indicator_update()</code> and the HAL writes, so the blink keeps going when nothing happens. <code>apply()</code> is the only function that turns action bits into calls.</p>
+    <figure>
+      <div class="scroll"><svg id="pipe" viewBox="0 0 1000 330" style="min-width:760px" role="img" aria-label="Control loop: sampler and tick ISR post into the queue; xQueueReceive with a 10 ms timeout; windows go through thresholds, button events are mapped to FSM events; monitor_fsm_handle, apply, indicator_update, board_hal, LEDs. A timeout pass goes straight to indicator_update.">
+        <defs>
+          <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ah"/></marker>
+          <marker id="arm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ahm"/></marker>
+        </defs>
+        <g id="pipeBoxes"></g>
+        <!-- arrows -->
+        <path class="flow" d="M140,45 H155 V100 H168" marker-end="url(#ar)"/>
+        <path class="flow" d="M140,160 H155 V120 H168" marker-end="url(#ar)"/>
+        <text x="146" y="80" class="sm mut">post</text>
+        <path class="flow" d="M270,110 H298" marker-end="url(#ar)"/>
+        <path class="flow" d="M440,100 H455 V45 H473" marker-end="url(#ar)"/>
+        <text x="448" y="33" class="sm mut">EVT_WINDOW</text>
+        <path class="flow" d="M440,120 H455 V165 H473" marker-end="url(#ar)"/>
+        <text x="448" y="200" class="sm mut">EVT_BUTTON</text>
+        <path class="flow" d="M615,45 H630 V100 H648" marker-end="url(#ar)"/>
+        <text x="620" y="33" class="sm mut">LEVEL_CHANGED</text>
+        <path class="flow" d="M615,165 H630 V120 H648" marker-end="url(#ar)"/>
+        <text x="622" y="200" class="sm mut">ACK_PRESS …</text>
+        <path class="flow" d="M790,110 H818" marker-end="url(#ar)"/>
+        <text x="792" y="100" class="sm mut">to, bits</text>
+        <path class="flow" d="M900,135 V228" marker-end="url(#ar)"/>
+        <text x="906" y="185" class="sm mut">state</text>
+        <path class="flow" d="M820,255 H792" marker-end="url(#ar)"/>
+        <text x="796" y="246" class="sm mut">levels</text>
+        <path class="flow" d="M650,255 H617" marker-end="url(#ar)"/>
+        <text x="620" y="246" class="sm mut">pins</text>
+        <path class="dash" d="M370,135 V305 H935 V282" marker-end="url(#arm)"/>
+        <text x="380" y="298" class="sm mut">timeout (10 ms, no event): LEDs only</text>
+        <!-- measurement points -->
+        <text x="12" y="212" class="sm t-hot">t_edge_us = first raw contact</text>
+        <text x="476" y="222" class="sm t-hot" id="nowMark">now → lat_us = now − t_edge_us</text>
+      </svg></div>
+      <figcaption>Two kinds of event share one queue. A window can give a <code>LEVEL_CHANGED</code> (only when T09's level changes). A button event maps to an FSM event; a <code>*_PRESS</code> edge also calls <code>indicator_note_press()</code>. Input logging (every button and level change, docs/fsm.md) happens before the FSM.</figcaption>
+    </figure>
+    <h3>Follow one ACK press in ALARM</h3>
+    <div class="row">
+      <button class="btn" type="button" id="stPrev">◀ back</button>
+      <button class="btn ev" type="button" id="stNext">next step ▶</button>
+      <span class="mono note" id="stNr">step 0 of 9</span>
+    </div>
+    <div class="steptext" id="stText" aria-live="polite">Press "next step" to send ACK_PRESS through the loop while the device is in ALARM.</div>
+    <p class="note">Name change: in T10, <code>lat_us</code> was contact → event left the ISR, and <code>lat_led_us</code> was contact → LED pin. In T12, TASKS.md asks for <code>lat_us = now − t_edge</code> with <code>now</code> taken right after the red pin is written. That is the same span as T10's <code>lat_led_us</code>, with a longer path inside it. T10 also taught: a log line takes milliseconds, so the <code>ESP_LOGI</code> goes after the pin write and after <code>now</code> is read.</p>
+
+    <h3>The 10 ms timeout as a timeline</h3>
+    <figure>
+      <div class="scroll"><svg id="tmo" viewBox="0 0 900 150" style="min-width:620px" role="img" aria-label="100 ms of the control task: a timeout pass every 10 ms, the wait restarts after each window event; an ACK press posted at 42 ms with its handling time marked as a question"></svg></div>
+      <figcaption>Each blue dot is one loop pass; each pass ends with the LED refresh. Windows (purple) arrive every 50 ms; their phase here is an example. A pass restarts the 10 ms wait. The orange mark is an ACK press posted by the ISR at 42 ms. When the control task handles it is the "?". That is yours to find out (Your turn, question 3).</figcaption>
+    </figure>
+  </section>
+
+  <!-- 5. tests -->
+  <section id="tests">
+    <span class="eyebrow">Mechanism 5 · the host-test plan</span>
+    <h2>One test per cell that does something</h2>
+    <p>Count your table with <code>LEVEL_CHANGED</code> split by level: 6 states × (3 + 9) = 72 answers. Each colored square below is one answer from <code>docs/fsm.md</code>.</p>
+    <div class="scroll"><div class="cgrid" id="cgrid"></div></div>
+    <div class="legend"><span><i style="background:var(--accent);border-color:var(--accent)"></i>state change</span><span><i style="background:var(--bus-soft);border-color:var(--bus)"></i>stay / actions</span><span><i style="background:var(--bg)"></i>ignored</span></div>
+    <div class="scroll">
+      <table class="sumtab">
+        <thead><tr><th>Quantity</th><th>From</th><th>Count</th></tr></thead>
+        <tbody id="sumBody"></tbody>
+      </table>
+    </div>
+    <p class="note"><code>host_test/test_monitor_fsm.c</code> builds one test per listed cell from a single cell list (an X-macro). One more test walks the whole grid: every answer not in the list must give <code>to == from</code> and <code>actions == 0</code>. That is the test that catches the zero-cell trap from section 1.</p>
+    <h3>The scenario test</h3>
+    <div class="strip" id="strip"></div>
+    <div class="row"><button class="btn ev" type="button" id="playScn">play it in the walker</button><span class="note">Each step's expected <code>to</code> and <code>actions</code> come from your table.</span></div>
+    <h3>Indicator tests: 10 now (TASKS.md asks ≥ 4)</h3>
+    <p>In <code>host_test/test_indicator.c</code>:</p>
+    <ul>
+      <li>red 5 Hz in ALARM starts ON at entry (99 ms after entry → on, 100 → off)</li>
+      <li>red in ALARM has 5 cycles per second</li>
+      <li>state table: yellow, red, blue</li>
+      <li>SLEEP is all off, even with an overlay</li>
+      <li>green 1 Hz active and 100 of 2000 in STANDBY</li>
+      <li>a press restarts the green ON phase</li>
+      <li>reset code: 6 flashes, then back to the state</li>
+      <li>reset code edges</li>
+      <li>chord feedback: yellow from 3 s, red from 6 s</li>
+      <li>patterns survive the 32-bit ms wrap</li>
+    </ul>
+    <div class="formula" id="edgeCount"></div>
+  </section>
+
+  <section class="done">
+    <span class="eyebrow">Done when (TASKS.md T12, Verified result)</span>
+    <ul>
+      <li>Host tests: ≥ 20 FSM tests and ≥ 4 indicator tests pass.</li>
+      <li><code>grep -n "esp_\|freertos\|driver/" components/monitor_fsm components/indicator</code> finds nothing.</li>
+      <li>Camera: red in ALARM 100 ± 20 ms on / 100 ± 20 ms off, averaged over ≥ 10 cycles.</li>
+      <li>Camera: red solid within one video frame after the ACK press.</li>
+      <li>Camera: green period 1.00 ± 0.05 s active, 2.00 ± 0.1 s in STANDBY.</li>
+      <li>Serial log: 20 ACK presses during alarms → <code>lat_us</code> max ≤ 20 000.</li>
+      <li>Serial log: the state-change lines match <code>docs/fsm.md</code> for the whole step-5 scenario.</li>
+      <li>Queue drops = 0 and <code>lost = 0</code> throughout.</li>
+    </ul>
+  </section>
+
+  <section class="turn">
+    <span class="eyebrow">Your turn</span>
+    <h2>Questions to think through</h2>
+    <p class="note">You answer these at the end of the project, after T18. Keep notes from your bench runs.</p>
+    <ol>
+      <li><b>Which bug appears if the red LED were switched in the transition code instead of on state entry/exit?</b> Use the walker: how many different cells move into <code>ALARM_ACK</code>, and how many move out of <code>ALARM</code>?</li>
+      <li><b>What did a host test catch (or would have caught) that the bench cannot show reliably?</b> Think of a cell or a moment you would have to hit with your finger at exactly the right time.</li>
+      <li><b>How does the control task's 10 ms loop timeout interact with the 20 ms budget, and why is the press edge not delayed by it?</b> Look at the "?" in the timeline. Find out what <code>xQueueReceive()</code> does when an item arrives while it waits, then check that against your <code>lat_us</code> numbers.</li>
+    </ol>
+  </section>
+
+  <section>
+    <span class="eyebrow">Predict before you flash</span>
+    <div class="predict-box">
+      <b>In T10, <code>lat_led_us</code> was 7.02 ms. What will <code>lat_us</code> be when ACK turns the red LED solid in T12?</b>
+      <div class="choice" role="radiogroup" aria-label="your prediction">
+        <label><input type="radio" name="pred" value="a">about 7 ms</label>
+        <label><input type="radio" name="pred" value="b">about 12 ms</label>
+        <label><input type="radio" name="pred" value="c">about 17 ms</label>
+        <label><input type="radio" name="pred" value="d">over 20 ms</label>
+      </div>
+      <div class="reveal" id="predOut" hidden></div>
+    </div>
+  </section>
+</div>
+
+<script>
+/*MODEL-START*/
+const ST = ["NORMAL", "WARNING", "ALARM", "ALARM_ACK", "STANDBY", "SLEEP"];
+const EV = ["LEVEL_CHANGED", "ACK_PRESS", "MODE_SHORT", "MODE_DOUBLE", "MODE_LONG", "CHORD_HANG", "CHORD_CRASH", "IDLE_TIMEOUT", "BOOT", "WAKE"];
+const LV = ["N", "W", "A"];
+/* bit = execution order (monitor_fsm.h) */
+const ACT = [
+  { n: "LOG_EVENT", h: "log the state change: a serial line now, the black box in T13" },
+  { n: "SET_RATE_ACTIVE", h: "T12: the LED pattern follows the state; real rate change in T15" },
+  { n: "SET_RATE_STANDBY", h: "T12: the LED pattern follows the state; real rate change in T15" },
+  { n: "RESTART_IDLE_TIMER", h: "real handler in T16 (60 s idle timer)" },
+  { n: "DUMP_BLACKBOX", h: "real handler in T13" },
+  { n: "SIMULATE_HANG", h: "real handler in T14 · never returns", nr: true },
+  { n: "SIMULATE_CRASH", h: "real handler in T14 · never returns", nr: true },
+  { n: "ENTER_DEEP_SLEEP", h: "real handler in T16 · never returns", nr: true },
+];
+const BIT = {}; ACT.forEach((a, i) => { BIT[a.n] = i; });
+/* docs/fsm.md transition table, actions in the order written there. null = ignored. */
+const c = (n, ...a) => ({ n, a });
+const DUMP = c("stay", "DUMP_BLACKBOX"), HANG = c("stay", "LOG_EVENT", "SIMULATE_HANG"), CRASH = c("stay", "LOG_EVENT", "SIMULATE_CRASH");
+const SLEEPC = c("SLEEP", "LOG_EVENT", "ENTER_DEEP_SLEEP");
+const TABLE = {
+  NORMAL:    { LEVEL_CHANGED: { N: null, W: c("WARNING", "LOG_EVENT"), A: c("ALARM", "LOG_EVENT") }, ACK_PRESS: null,
+               MODE_SHORT: c("STANDBY", "SET_RATE_STANDBY", "RESTART_IDLE_TIMER", "LOG_EVENT"), MODE_DOUBLE: DUMP, MODE_LONG: SLEEPC,
+               CHORD_HANG: HANG, CHORD_CRASH: CRASH, IDLE_TIMEOUT: null, BOOT: null, WAKE: null },
+  WARNING:   { LEVEL_CHANGED: { N: c("NORMAL", "LOG_EVENT"), W: null, A: c("ALARM", "LOG_EVENT") }, ACK_PRESS: null,
+               MODE_SHORT: null, MODE_DOUBLE: DUMP, MODE_LONG: SLEEPC,
+               CHORD_HANG: HANG, CHORD_CRASH: CRASH, IDLE_TIMEOUT: null, BOOT: null, WAKE: null },
+  ALARM:     { LEVEL_CHANGED: { N: c("NORMAL", "LOG_EVENT"), W: c("WARNING", "LOG_EVENT"), A: null }, ACK_PRESS: c("ALARM_ACK", "LOG_EVENT"),
+               MODE_SHORT: null, MODE_DOUBLE: DUMP, MODE_LONG: null,
+               CHORD_HANG: HANG, CHORD_CRASH: CRASH, IDLE_TIMEOUT: null, BOOT: null, WAKE: null },
+  ALARM_ACK: { LEVEL_CHANGED: { N: c("NORMAL", "LOG_EVENT"), W: null, A: c("ALARM", "LOG_EVENT") }, ACK_PRESS: null,
+               MODE_SHORT: null, MODE_DOUBLE: DUMP, MODE_LONG: null,
+               CHORD_HANG: HANG, CHORD_CRASH: CRASH, IDLE_TIMEOUT: null, BOOT: null, WAKE: null },
+  STANDBY:   { LEVEL_CHANGED: { N: null, W: c("WARNING", "SET_RATE_ACTIVE", "LOG_EVENT"), A: c("ALARM", "SET_RATE_ACTIVE", "LOG_EVENT") },
+               ACK_PRESS: c("stay", "RESTART_IDLE_TIMER"), MODE_SHORT: c("NORMAL", "SET_RATE_ACTIVE", "LOG_EVENT"),
+               MODE_DOUBLE: c("stay", "DUMP_BLACKBOX", "RESTART_IDLE_TIMER"), MODE_LONG: SLEEPC,
+               CHORD_HANG: HANG, CHORD_CRASH: CRASH, IDLE_TIMEOUT: SLEEPC, BOOT: null, WAKE: null },
+  SLEEP:     { LEVEL_CHANGED: { N: null, W: null, A: null }, ACK_PRESS: null, MODE_SHORT: null, MODE_DOUBLE: null, MODE_LONG: null,
+               CHORD_HANG: null, CHORD_CRASH: null, IDLE_TIMEOUT: null,
+               BOOT: c("NORMAL", "SET_RATE_ACTIVE", "LOG_EVENT"), WAKE: c("STANDBY", "SET_RATE_STANDBY", "RESTART_IDLE_TIMER", "LOG_EVENT") },
+};
+function cellOf(s, e, l) { const x = TABLE[s][e]; return e === "LEVEL_CHANGED" ? x[l] : x; }
+function bitsOf(cell) { let b = 0; if (cell) for (const a of cell.a) b |= 1 << BIT[a]; return b >>> 0; }
+function handle(s, e, l) {
+  const cell = cellOf(s, e, l);
+  const to = !cell || cell.n === "stay" ? s : cell.n;
+  return { from: s, to, actions: bitsOf(cell), cell };
+}
+function allAnswers() {
+  const out = [];
+  for (const s of ST) for (const e of EV) {
+    if (e === "LEVEL_CHANGED") for (const l of LV) out.push({ s, e, l, cell: cellOf(s, e, l) });
+    else out.push({ s, e, l: null, cell: cellOf(s, e, null) });
+  }
+  return out;
+}
+function counts() {
+  const all = allAnswers();
+  const tr = all.filter(x => x.cell && x.cell.n !== "stay").length;
+  const sy = all.filter(x => x.cell && x.cell.n === "stay").length;
+  const ig = all.filter(x => !x.cell).length;
+  const igNotNormal = all.filter(x => !x.cell && x.s !== "NORMAL").length;
+  return { total: all.length, tr, sy, ig, active: tr + sy, igNotNormal };
+}
+const u32 = v => v >>> 0;
+function blinkOn(now, t0, period, on) { return (u32(now - t0) % period) < on; }
+const RC_ON = 200, RC_OFF = 300, RC_PAUSE = 1000, RC_SLOT = RC_ON + RC_OFF;
+function resetCode(dt, n) {
+  const slot = Math.floor(dt / RC_SLOT), ph = dt % RC_SLOT;
+  if (slot < n) return { active: true, on: ph < RC_ON, slot, ph, pause: false };
+  if (dt < n * RC_SLOT + RC_PAUSE) return { active: true, on: false, slot, ph, pause: true };
+  return { active: false, on: false, slot, ph, pause: false };
+}
+function countRising(n) { let prev = false, k = 0; for (let t = 0; t < n * RC_SLOT + RC_PAUSE + 2000; t++) { const o = resetCode(t, n).on; if (o && !prev) k++; prev = o; } return k; }
+/* control-loop passes over 0..100 ms: each pass restarts the 10 ms wait; windows at 25 and 75 (example phase) */
+function passes(windows, tmax) {
+  const out = []; let t = 0; const w = windows.slice();
+  while (true) {
+    const tmo = t + 10, nw = w.length ? w[0] : Infinity;
+    if (Math.min(tmo, nw) > tmax) break;
+    if (nw <= tmo) { out.push({ t: nw, kind: "window" }); w.shift(); t = nw; }
+    else { out.push({ t: tmo, kind: "timeout" }); t = tmo; }
+  }
+  return out;
+}
+/*MODEL-END*/
+
+const $ = id => document.getElementById(id);
+const SVGNS = "http://www.w3.org/2000/svg";
+function el(name, attrs, text) { const e = document.createElementNS(SVGNS, name); for (const a in attrs) e.setAttribute(a, attrs[a]); if (text != null) e.textContent = text; return e; }
+function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
+const cellText = cell => !cell ? "ignored" : (cell.n === "stay" ? "stay" : cell.n) + " / " + cell.a.join(", ");
+const hex2 = b => "0x" + b.toString(16).toUpperCase().padStart(2, "0");
+const bin8 = b => b.toString(2).padStart(8, "0");
+
+/* ---------- trap ---------- */
+const CN = counts();
+$("trapCount").textContent = "In your table, " + CN.ig + " of the " + CN.total + " answers are \"ignored\" (LEVEL_CHANGED counted per level). " +
+  CN.igNotNormal + " of them are in a row other than NORMAL. Leave those out with a plain lookup and each one jumps to NORMAL.";
+document.querySelectorAll("#trapBtns .btn").forEach(b => b.addEventListener("click", () => {
+  const s = b.dataset.s, e = b.dataset.e;
+  document.querySelectorAll("#trapBtns .btn").forEach(x => x.setAttribute("aria-pressed", x === b ? "true" : "false"));
+  $("trapOut").innerHTML = "s_table[FSM_ST_" + s + "][FSM_EV_" + e + "] left out → all zero bytes<br>" +
+    "your table says: <b>ignored</b>, stay in " + s + "<br>" +
+    "without a flag, cell { .next = 0, .actions = 0 }: f-&gt;state = 0 = <b style=\"color:var(--alarm)\">FSM_ST_NORMAL</b>, no LOG_EVENT for the state change<br>" +
+    "with the change flag (chosen): { .change = false, ... } → <b style=\"color:var(--ok)\">stay in " + s + "</b>, actions = 0";
+}));
+
+/* ---------- walker ---------- */
+let W = { s: "SLEEP" };
+function evButtons() {
+  const box = $("evBtns");
+  const add = (label, e, l) => { const b = document.createElement("button"); b.className = "btn ev"; b.type = "button"; b.textContent = label;
+    b.addEventListener("click", () => send(e, l)); box.appendChild(b); };
+  add("LEVEL_CHANGED(N)", "LEVEL_CHANGED", "N"); add("LEVEL_CHANGED(W)", "LEVEL_CHANGED", "W"); add("LEVEL_CHANGED(A)", "LEVEL_CHANGED", "A");
+  for (const e of EV.slice(1)) add(e, e, null);
+  const sel = $("stSel");
+  for (const s of ST) { const o = document.createElement("option"); o.value = s; o.textContent = s; sel.appendChild(o); }
+  sel.value = W.s;
+  sel.addEventListener("change", () => { W.s = sel.value; logLine("state set to " + W.s + " (jump)"); renderTable(null, null); $("wTo").textContent = W.s; });
+  $("wInit").addEventListener("click", () => { W.s = "SLEEP"; sel.value = "SLEEP"; $("wLog").textContent = "state = SLEEP (monitor_fsm_init)"; renderTable(null, null); showResult(null); });
+}
+function logLine(t) { const lg = $("wLog"); lg.textContent += "\n" + t; lg.scrollTop = lg.scrollHeight; }
+function renderTable(hitS, hitE, hitL) {
+  const t = $("wTable"); clear(t);
+  const thead = document.createElement("thead"), hr = document.createElement("tr");
+  hr.innerHTML = "<th>state \\ event</th>" + EV.map(e => "<th>" + e + "</th>").join("");
+  thead.appendChild(hr); t.appendChild(thead);
+  const tb = document.createElement("tbody");
+  for (const s of ST) {
+    const tr = document.createElement("tr"); if (s === W.s) tr.className = "cur";
+    const th = document.createElement("th"); th.textContent = s; tr.appendChild(th);
+    for (const e of EV) {
+      const td = document.createElement("td");
+      if (e === "LEVEL_CHANGED") {
+        for (const l of LV) {
+          const cell = cellOf(s, e, l), sp = document.createElement("span");
+          sp.className = "lv" + (cell ? "" : " ign") + (s === hitS && e === hitE && l === hitL ? " hit" : "");
+          let txt = l + ": " + cellText(cell);
+          if (s === "STANDBY" && l === "N") txt += " (cannot happen)";
+          sp.textContent = txt; td.appendChild(sp);
+        }
+      } else {
+        const cell = cellOf(s, e, null);
+        td.textContent = cellText(cell);
+        if (!cell) td.classList.add("ign");
+        if (s === hitS && e === hitE) td.classList.add("hit");
+      }
+      tr.appendChild(td);
+    }
+    tb.appendChild(tr);
+  }
+  t.appendChild(tb);
+}
+function showResult(r, e, l) {
+  const bits = $("wBits"); clear(bits);
+  const b = r ? r.actions : 0;
+  for (let i = 7; i >= 0; i--) {
+    const d = document.createElement("div"); const on = (b >> i) & 1;
+    d.className = "bit" + (on ? " on" : "");
+    d.innerHTML = "<span class=\"n\">bit " + i + "</span><span class=\"v\">" + on + "</span><span class=\"a\">" + ACT[i].n.replace(/_/g, "_​") + "</span>";
+    bits.appendChild(d);
+  }
+  $("wHex").textContent = "actions = " + hex2(b) + " = 0b" + bin8(b) + (r ? "   →  return { .from = FSM_ST_" + r.from + ", .to = FSM_ST_" + r.to + ", .actions = " + hex2(b) + " }" : "");
+  const tr = $("wTrace"); clear(tr);
+  if (!r) { $("wFrom").textContent = "–"; $("wEv").textContent = "–"; $("wTo").textContent = W.s; $("wLook").textContent = "Send an event."; tr.innerHTML = "<li class=\"note\">nothing yet</li>"; return; }
+  $("wFrom").textContent = r.from; $("wEv").textContent = e + (l ? "(" + l + ")" : ""); $("wTo").textContent = r.to;
+  const LVN = { N: "NORMAL", W: "WARNING", A: "ALARM" };
+  const idx = e === "LEVEL_CHANGED" ? "s_level_table[FSM_ST_" + r.from + "][FSM_LVL_" + LVN[l] + "]" : "s_table[FSM_ST_" + r.from + "][FSM_EV_" + e + "]";
+  $("wLook").textContent = idx + "  →  " + cellText(r.cell) + (!r.cell ? "  (all zero: change = false)" : r.cell.n === "stay" ? "  (STAY: change = false)" : "  (GO: change = true)");
+  if (!b) { tr.innerHTML = "<li class=\"note\">actions = 0: apply() runs nothing. State stays " + r.from + ".</li>"; return; }
+  for (let i = 0; i < 8; i++) if ((b >> i) & 1) {
+    const li = document.createElement("li");
+    li.innerHTML = "<b>bit " + i + " " + ACT[i].n + "</b> → " + ACT[i].h.replace("never returns", "<span class=\"nr\">never returns</span>");
+    tr.appendChild(li);
+  }
+}
+function send(e, l) {
+  const r = handle(W.s, e, l);
+  renderTable(W.s, e, l);
+  W.s = r.to; $("stSel").value = W.s;
+  showResult(r, e, l);
+  logLine(r.from + " × " + e + (l ? "(" + l + ")" : "") + " → " + r.to + "  actions=" + hex2(r.actions));
+  document.querySelectorAll("#wTable tr").forEach(row => row.classList.toggle("cur", row.firstChild && row.firstChild.textContent === W.s));
+}
+evButtons(); renderTable(null, null); showResult(null);
+
+/* ---------- indicator timeline ---------- */
+const IX0 = 170, IX1 = 885, ITMAX = 4000, ix = t => IX0 + (IX1 - IX0) * t / ITMAX;
+let G_T0 = 0, R_T0 = 0;
+const LANES = [
+  { k: "g1", label: "green active", sub: "500/500", cls: "lane-g", period: 1000, on: 500, usesT0: true, y: 30 },
+  { k: "g2", label: "green STANDBY", sub: "100/1900", cls: "lane-g", period: 2000, on: 100, usesT0: true, y: 80 },
+  { k: "r", label: "red ALARM", sub: "100/100", cls: "lane-r", period: 200, on: 100, usesT0: false, y: 130 }, /* origin: state_t0_ms */
+];
+const laneT0 = ln => ln.usesT0 ? G_T0 : R_T0;
+function laneOn(ln, t) { return blinkOn(t, laneT0(ln), ln.period, ln.on); }
+function drawInd() {
+  const svg = $("indSvg"); clear(svg);
+  for (let t = 0; t <= ITMAX; t += 500) {
+    svg.appendChild(el("line", { x1: ix(t), x2: ix(t), y1: 14, y2: 168, class: "grid" }));
+    svg.appendChild(el("text", { x: ix(t), y: 188, "text-anchor": "middle", class: "sm mut" }, t));
+  }
+  svg.appendChild(el("text", { x: IX1, y: 200, "text-anchor": "end", class: "sm mut" }, "now_ms"));
+  for (const ln of LANES) {
+    svg.appendChild(el("text", { x: 8, y: ln.y + 12, class: "sm" }, ln.label));
+    svg.appendChild(el("text", { x: 8, y: ln.y + 26, class: "sm mut" }, ln.sub + (ln.usesT0 ? " · green_t0" : " · state_t0")));
+    let d = "", prev = null;
+    for (let t = 0; t <= ITMAX; t++) {
+      const v = laneOn(ln, t), y = v ? ln.y : ln.y + 28;
+      if (prev === null) d = "M" + ix(t).toFixed(2) + "," + y;
+      else if (v !== prev) d += " H" + ix(t).toFixed(2) + " V" + y;
+      prev = v;
+    }
+    d += " H" + ix(ITMAX).toFixed(2);
+    svg.appendChild(el("path", { d, class: "wave " + ln.cls }));
+  }
+  if (G_T0 > 0 && G_T0 <= ITMAX) {
+    svg.appendChild(el("line", { x1: ix(G_T0), x2: ix(G_T0), y1: 14, y2: 112, class: "t0" }));
+    svg.appendChild(el("text", { x: ix(G_T0) + 4, y: 12, class: "sm t-hot" }, "green_t0 (press)"));
+  }
+  if (R_T0 > 0 && R_T0 <= ITMAX) {
+    svg.appendChild(el("line", { x1: ix(R_T0), x2: ix(R_T0), y1: 118, y2: 168, class: "t0" }));
+    svg.appendChild(el("text", { x: ix(R_T0) + 4, y: 176, class: "sm t-hot" }, "state_t0 (ALARM entered)"));
+  }
+  const now = +$("nowR").value;
+  svg.appendChild(el("line", { x1: ix(now), x2: ix(now), y1: 14, y2: 168, class: "cursor" }));
+}
+function showInd() {
+  const now = +$("nowR").value;
+  $("nowLbl").textContent = "now_ms = " + now; $("t0Lbl").textContent = G_T0; $("rT0Lbl").textContent = R_T0;
+  const ids = { g1: "lG1", g2: "lG2", r: "lR" };
+  const lines = [];
+  for (const ln of LANES) {
+    const v = laneOn(ln, now), d = $(ids[ln.k]);
+    d.style.setProperty("--lv", v ? 1 : 0); d.classList.toggle("lit", v);
+    const t0 = laneT0(ln), ph = u32(now - t0) % ln.period;
+    lines.push(ln.label + ": phase = (" + now + " − " + t0 + ") % " + ln.period + " = " + ph + " → " + ph + " < " + ln.on + " ? " + (v ? "on" : "off"));
+  }
+  $("indF").innerHTML = lines.map(x => "<span>" + x + "</span>").join("");
+  drawInd();
+}
+$("nowR").addEventListener("input", showInd);
+$("pressB").addEventListener("click", () => { G_T0 = +$("nowR").value; showInd(); });
+$("t0Reset").addEventListener("click", () => { G_T0 = 0; showInd(); });
+$("alarmB").addEventListener("click", () => { R_T0 = +$("nowR").value; showInd(); });
+$("rT0Reset").addEventListener("click", () => { R_T0 = 0; showInd(); });
+showInd();
+
+/* ---------- reset code ---------- */
+const RX0 = 20, RX1 = 885;
+function rcMax(n) { return n * RC_SLOT + RC_PAUSE + 500; }
+function drawRc() {
+  const n = +$("rcN").value, tmax = rcMax(n), rx = t => RX0 + (RX1 - RX0) * t / tmax;
+  const svg = $("rcSvg"); clear(svg);
+  const ps = n * RC_SLOT, pe = ps + RC_PAUSE;
+  svg.appendChild(el("rect", { x: rx(ps), y: 14, width: rx(pe) - rx(ps), height: 56, class: "pause" }));
+  svg.appendChild(el("text", { x: (rx(ps) + rx(pe)) / 2, y: 28, "text-anchor": "middle", class: "sm t-hot" }, "1 s pause"));
+  svg.appendChild(el("text", { x: rx(pe) + 4, y: 28, class: "sm mut" }, "state pattern"));
+  for (let t = 0; t <= tmax; t += 500) {
+    svg.appendChild(el("line", { x1: rx(t), x2: rx(t), y1: 14, y2: 78, class: "grid" }));
+    if (t % 1000 === 0) svg.appendChild(el("text", { x: rx(t), y: 96, "text-anchor": "middle", class: "sm mut" }, t));
+  }
+  let d = "", prev = null;
+  for (let t = 0; t <= tmax; t++) {
+    const v = resetCode(t, n).on, y = v ? 36 : 64;
+    if (prev === null) d = "M" + rx(t).toFixed(2) + "," + y; else if (v !== prev) d += " H" + rx(t).toFixed(2) + " V" + y;
+    prev = v;
+  }
+  d += " H" + rx(tmax).toFixed(2);
+  svg.appendChild(el("path", { d, class: "wave lane-r" }));
+  for (let k = 0; k < n; k++) svg.appendChild(el("text", { x: rx(k * RC_SLOT + RC_ON / 2), y: 50, "text-anchor": "middle", class: "sm" }, k + 1));
+  const now = +$("rcR").value;
+  svg.appendChild(el("line", { x1: rx(now), x2: rx(now), y1: 10, y2: 80, class: "cursor" }));
+  svg.appendChild(el("text", { x: RX1, y: 108, "text-anchor": "end", class: "sm mut" }, "ms since reset_t0"));
+}
+function showRc() {
+  const n = +$("rcN").value; const r = $("rcR"); r.max = rcMax(n);
+  const dt = +r.value, s = resetCode(dt, n);
+  $("rcLbl").textContent = "now_ms − reset_t0 = " + dt;
+  const led = $("lRc"); led.style.setProperty("--lv", s.on ? 1 : 0); led.classList.toggle("lit", s.on);
+  $("rcState").textContent = s.active ? (s.pause ? "overlay: pause, red held off" : "overlay: flash " + (s.slot + 1) + " of " + n + ", " + (s.on ? "on" : "off")) : "overlay done: red follows the state again";
+  $("rcF").innerHTML = "<span>slot = " + dt + " / 500 = " + s.slot + ", phase = " + dt + " % 500 = " + s.ph + "</span>" +
+    "<span>" + (s.slot < n ? "slot " + s.slot + " < " + n + " → on while phase < 200 → " + (s.on ? "on" : "off") : (s.pause ? "after " + n + " slots, before " + n + " × 500 + 1000 = " + (n * RC_SLOT + RC_PAUSE) + " → pause" : "past " + (n * RC_SLOT + RC_PAUSE) + " ms → overlay over")) + "</span>";
+  drawRc();
+}
+function rcStep(d) { const r = $("rcR"); r.value = Math.max(0, Math.min(+r.max, +r.value + d)); showRc(); }
+$("rcN").addEventListener("change", () => { $("rcR").value = 0; showRc(); updEdge(); });
+$("rcR").addEventListener("input", showRc);
+$("rcM").addEventListener("click", () => rcStep(-50));
+$("rcP").addEventListener("click", () => rcStep(50));
+$("rcE").addEventListener("click", () => {
+  const n = +$("rcN").value, r = $("rcR"); let t = +r.value; const cur = resetCode(t, n).on;
+  while (t < +r.max && resetCode(t, n).on === cur) t++;
+  r.value = t; showRc();
+});
+showRc();
+
+/* ---------- pipeline ---------- */
+const BOXES = [
+  { id: "smp", x: 10, y: 20, w: 130, h: 50, c: "lowbox", t: ["sampler", "EVT_WINDOW / 50 ms"] },
+  { id: "isr", x: 10, y: 135, w: 130, h: 60, c: "lowbox", t: ["tick ISR 1 kHz", "button_decoder", "EVT_BUTTON"] },
+  { id: "q", x: 170, y: 85, w: 100, h: 50, c: "box", t: ["queue", "8 slots"] },
+  { id: "rx", x: 300, y: 85, w: 140, h: 50, c: "box", t: ["xQueueReceive", "timeout 10 ms"] },
+  { id: "thr", x: 475, y: 20, w: 140, h: 50, c: "box", t: ["thresholds", "T09, level?"] },
+  { id: "map", x: 475, y: 140, w: 140, h: 50, c: "box", t: ["btn → FSM event", "log input, note_press"] },
+  { id: "fsm", x: 650, y: 85, w: 140, h: 50, c: "actbox", t: ["monitor_fsm", "_handle()"] },
+  { id: "app", x: 820, y: 85, w: 160, h: 50, c: "actbox", t: ["apply(actions)", "bits 0 → 7"] },
+  { id: "ind", x: 820, y: 230, w: 160, h: 50, c: "actbox", t: ["indicator_update", "(state, now_ms)"] },
+  { id: "hal", x: 650, y: 230, w: 140, h: 50, c: "lowbox", t: ["board_hal", "gpio + ledc"] },
+  { id: "led", x: 475, y: 230, w: 140, h: 50, c: "lowbox", t: ["4 LEDs", "red pin"] },
+];
+const STEPS = [
+  { b: ["isr"], t: "1 · Contact. The 1 kHz tick ISR samples ACK and sees the first raw low. The decoder keeps that moment: t_edge_us." },
+  { b: ["isr"], t: "2 · Debounce. After 8 equal samples the decoder emits BTN_ACK_PRESS. The ISR posts EVT_BUTTON with t_edge_us and t_isr_us (control_post_from_isr)." },
+  { b: ["q"], t: "3 · Queue. The event is copied into one of the 8 slots. No pointers, plain data (events.h)." },
+  { b: ["rx"], t: "4 · The control task returns from xQueueReceive with the event. (When exactly, compared with the 10 ms timeout, is question 3.)" },
+  { b: ["map"], t: "5 · Map and log. BTN_ACK_PRESS becomes FSM_EV_ACK_PRESS. It is also a press edge, so indicator_note_press() restarts green. The input goes to the log first (docs/fsm.md convention)." },
+  { b: ["fsm"], t: "6 · Lookup. s_table[FSM_ST_ALARM][FSM_EV_ACK_PRESS] → ALARM_ACK / LOG_EVENT. Returns { .from = ALARM, .to = ALARM_ACK, .actions = 0x01 }." },
+  { b: ["app"], t: "7 · apply(). Bit 0 is set: LOG_EVENT, the state-change line. No other bit." },
+  { b: ["ind"], t: "8 · indicator_update(ALARM_ACK, now_ms). The state differs from last_state, so state_t0_ms = now_ms. The LED table row for ALARM_ACK says red = on, solid." },
+  { b: ["hal", "led"], t: "9 · board_hal writes the red pin. Right after it: now = hal_time_now_us(); lat_us = now − t_edge_us. Only then the ESP_LOGI line." },
+];
+let STEP = 0;
+function drawPipe() {
+  const g = $("pipeBoxes"); clear(g);
+  const hot = STEP > 0 ? STEPS[STEP - 1].b : [];
+  for (const b of BOXES) {
+    g.appendChild(el("rect", { x: b.x, y: b.y, width: b.w, height: b.h, rx: 6, class: hot.includes(b.id) ? "hotbox" : b.c }));
+    const n = b.t.length, top = b.y + b.h / 2 - (n - 1) * 8 + 4;
+    b.t.forEach((s, i) => g.appendChild(el("text", { x: b.x + b.w / 2, y: top + i * 16, "text-anchor": "middle", class: i ? "sm mut" : "" }, s)));
+  }
+  $("stNr").textContent = "step " + STEP + " of " + STEPS.length;
+  $("stText").textContent = STEP ? STEPS[STEP - 1].t : "Press \"next step\" to send ACK_PRESS through the loop while the device is in ALARM.";
+}
+$("stNext").addEventListener("click", () => { STEP = Math.min(STEPS.length, STEP + 1); drawPipe(); });
+$("stPrev").addEventListener("click", () => { STEP = Math.max(0, STEP - 1); drawPipe(); });
+drawPipe();
+
+/* ---------- 10 ms timeline ---------- */
+(function drawTmo() {
+  const svg = $("tmo"), X0 = 130, X1 = 880, T = 100, tx = t => X0 + (X1 - X0) * t / T;
+  const P = passes([25, 75], T);
+  for (let t = 0; t <= T; t += 10) {
+    svg.appendChild(el("line", { x1: tx(t), x2: tx(t), y1: 18, y2: 112, class: "grid" }));
+    svg.appendChild(el("text", { x: tx(t), y: 130, "text-anchor": "middle", class: "sm mut" }, t));
+  }
+  svg.appendChild(el("text", { x: X1, y: 146, "text-anchor": "end", class: "sm mut" }, "ms"));
+  svg.appendChild(el("text", { x: 8, y: 38, class: "sm" }, "queue input"));
+  svg.appendChild(el("text", { x: 8, y: 88, class: "sm" }, "control task"));
+  svg.appendChild(el("text", { x: 8, y: 102, class: "sm mut" }, "waits · passes"));
+  svg.appendChild(el("line", { x1: tx(0), x2: tx(T), y1: 84, y2: 84, class: "wait" }));
+  for (const w of [25, 75]) {
+    svg.appendChild(el("rect", { x: tx(w) - 5, y: 28, width: 10, height: 14, rx: 2, class: "win" }));
+    svg.appendChild(el("text", { x: tx(w), y: 22, "text-anchor": "middle", class: "sm t-bus" }, "window"));
+    svg.appendChild(el("line", { x1: tx(w), x2: tx(w), y1: 42, y2: 76, class: "dash" }));
+  }
+  for (const p of P) {
+    svg.appendChild(el("circle", { cx: tx(p.t), cy: 84, r: 6, class: p.kind === "window" ? "win" : "pass" }));
+  }
+  svg.appendChild(el("text", { x: tx(10), y: 70, "text-anchor": "middle", class: "sm t-acc" }, "timeout"));
+  const tp = 42;
+  svg.appendChild(el("polygon", { points: (tx(tp) - 7) + ",28 " + (tx(tp) + 7) + ",28 " + tx(tp) + ",42", class: "press" }));
+  svg.appendChild(el("text", { x: tx(tp), y: 22, "text-anchor": "middle", class: "sm t-hot" }, "ACK posted"));
+  svg.appendChild(el("text", { x: tx(tp) + 10, y: 62, class: "t-hot" }, "handled when?"));
+})();
+
+/* ---------- tests ---------- */
+(function tests() {
+  const g = $("cgrid");
+  const cols = ["N", "W", "A"].map(l => ({ e: "LEVEL_CHANGED", l, h: "LC·" + l })).concat(EV.slice(1).map(e => ({ e, l: null, h: e.replace("MODE_", "M_").replace("CHORD_", "C_").replace("IDLE_TIMEOUT", "IDLE").replace("_PRESS", "") })));
+  const hd = document.createElement("div"); hd.className = "h"; g.appendChild(hd);
+  for (const c2 of cols) { const d = document.createElement("div"); d.className = "h"; d.textContent = c2.h; d.title = c2.e + (c2.l ? "(" + c2.l + ")" : ""); g.appendChild(d); }
+  for (const s of ST) {
+    const r = document.createElement("div"); r.className = "rh"; r.textContent = s; g.appendChild(r);
+    for (const c2 of cols) {
+      const cell = cellOf(s, c2.e, c2.l), d = document.createElement("div");
+      d.className = "cell " + (!cell ? "ig" : cell.n === "stay" ? "sy" : "tr");
+      d.title = s + " × " + c2.e + (c2.l ? "(" + c2.l + ")" : "") + ": " + cellText(cell);
+      g.appendChild(d);
+    }
+  }
+  const rows = [
+    ["answers in the table", "6 × (3 + 9)", CN.total],
+    ["state changes", "blue squares (docs/fsm.md: 19 cells, 18 arrows)", CN.tr],
+    ["stay / actions", "purple squares", CN.sy],
+    ["ignored", "grey squares", CN.ig],
+    ["<b>one test per non-ignored answer</b>", CN.tr + " + " + CN.sy, "<b>" + CN.active + "</b>"],
+    ["the list has the 35 cells", "list size = docs/fsm.md count", 1],
+    ["every unlisted cell is ignored", "walks the " + CN.ig + " grey squares", 1],
+    ["init starts in SLEEP", "monitor_fsm_init()", 1],
+    ["the level field is not read for other events", "guard of LEVEL_CHANGED only", 1],
+    ["names for logs", "state and event names, \"?\" out of range", 1],
+    ["scenario test", "the strip below", 1],
+    ["<b>FSM tests now</b>", CN.active + " + 6, TASKS.md asks ≥ 20", "<b>" + (CN.active + 6) + "</b>"],
+  ];
+  $("sumBody").innerHTML = rows.map(r => "<tr><td>" + r[0] + "</td><td>" + r[1] + "</td><td>" + r[2] + "</td></tr>").join("");
+})();
+const SCN = [["BOOT", null], ["LEVEL_CHANGED", "W"], ["LEVEL_CHANGED", "A"], ["ACK_PRESS", null], ["LEVEL_CHANGED", "N"], ["MODE_SHORT", null], ["MODE_SHORT", null]];
+(function strip() {
+  const s = $("strip"); let st = "SLEEP";
+  const chip = t => { const c2 = document.createElement("span"); c2.className = "chip st"; c2.textContent = t; return c2; };
+  s.appendChild(chip(st));
+  for (const [e, l] of SCN) {
+    const r = handle(st, e, l);
+    const a = document.createElement("span"); a.className = "arrow";
+    a.innerHTML = "<span>" + (e === "LEVEL_CHANGED" ? "LEVEL(" + l + ")" : e) + "</span><span>→</span><b>" + hex2(r.actions) + "</b>";
+    s.appendChild(a); s.appendChild(chip(r.to)); st = r.to;
+  }
+})();
+$("playScn").addEventListener("click", () => {
+  W.s = "SLEEP"; $("wLog").textContent = "state = SLEEP (monitor_fsm_init) · scenario";
+  for (const [e, l] of SCN) send(e, l);
+  $("walker").scrollIntoView({ behavior: "smooth", block: "start" });
+});
+function updEdge() {
+  const n = +$("rcN").value;
+  $("edgeCount").innerHTML = "<span>the edge-count test, run on this page's model: " + n + " flashes requested → " + countRising(n) + " off→on changes counted</span>";
+}
+updEdge();
+
+/* ---------- prediction ---------- */
+const PRED = { a: "about 7 ms", b: "about 12 ms", c: "about 17 ms", d: "over 20 ms" };
+document.querySelectorAll('input[name="pred"]').forEach(r => r.addEventListener("change", () => {
+  const out = $("predOut"); out.hidden = false;
+  out.innerHTML = "You picked <b>" + PRED[r.value] + "</b>. Say it in chat before you flash, with one sentence of why. " +
+    "The bench decides: 20 ACK presses during alarms, then read the max <code>lat_us</code>. " +
+    "T10's path ended at the green pin. T12's path adds the FSM lookup, <code>apply()</code> and <code>indicator_update()</code> before the red pin, so anything you put between the queue and that pin write is inside the number.";
+}));
+</script>

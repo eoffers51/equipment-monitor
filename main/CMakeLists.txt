@@ -4,5 +4,5 @@
 # No INCLUDE_DIRS: quoted includes already find board_pins.h / app_config.h in this folder,
 # and nothing may ever require main, so main exports no headers.
 idf_component_register(SRCS "main.c" "sampler_task.c" "control_task.c" "buttons.c"
-                       PRIV_REQUIRES board_hal analysis bmp280 button_decoder mpu6050
+                       PRIV_REQUIRES board_hal analysis bmp280 button_decoder indicator monitor_fsm mpu6050
                        LDFRAGMENTS "linker.lf")
