@@ -30,6 +30,7 @@
 #define MPU6050_RESET_WAIT_MS 100U
 
 /* PWR_MGMT_1 / PWR_MGMT_2 bits for cycle mode (T15, ADR-004). */
+#define MPU6050_PWR_SLEEP 0x40U    /* PWR_MGMT_1 bit 6: stop measuring (T16 deep sleep) */
 #define MPU6050_PWR_CYCLE 0x20U    /* PWR_MGMT_1 bit 5: sleep, wake at LP_WAKE_CTRL, take one sample, sleep */
 #define MPU6050_PWR_TEMP_DIS 0x08U /* PWR_MGMT_1 bit 3: temperature sensor off */
 #define MPU6050_LP_WAKE_SHIFT 6U   /* PWR_MGMT_2 bits 7:6 */
@@ -226,6 +227,18 @@ esp_err_t mpu6050_set_active(hal_i2c_dev_t dev)
      * the sampler ready before this call. */
     return write_checked(dev, (uint8_t)MPU6050_REG_INT_ENABLE, (uint8_t)MPU6050_INT_DATA_RDY_EN,
                          (uint8_t)MPU6050_INT_ENABLE_DEFINED);
+}
+
+esp_err_t mpu6050_sleep(hal_i2c_dev_t dev)
+{
+    /* Data-ready off first (same reason as in cycle mode), then SLEEP = 1 with the internal clock:
+     * 0x40 = 0100 0000. The chip keeps its registers and answers on the bus, it only stops measuring.
+     * After a deep-sleep wake mpu6050_init() resets it anyway. */
+    esp_err_t err = write_checked(dev, (uint8_t)MPU6050_REG_INT_ENABLE, 0x00U, (uint8_t)MPU6050_INT_ENABLE_DEFINED);
+    if (err != ESP_OK) {
+        return err;
+    }
+    return write_checked(dev, (uint8_t)MPU6050_REG_PWR_MGMT_1, (uint8_t)MPU6050_PWR_SLEEP, (uint8_t)MPU6050_ALL_BITS);
 }
 
 esp_err_t mpu6050_read_setup(hal_i2c_dev_t dev, mpu6050_setup_t *out)

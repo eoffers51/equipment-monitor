@@ -184,7 +184,7 @@ static void feed_thresholds(const analysis_result_t *w, uint32_t rate_hz)
 
 static fsm_level_t s_level = FSM_LVL_NORMAL; /* worst of vib / temp, as last told to the FSM */
 static uint8_t s_blue_duty;                  /* from the latest window (blue_duty_for) */
-static uint32_t s_idle_t0_ms;                /* RESTART_IDLE_TIMER; the 60 s IDLE_TIMEOUT itself comes in T16 */
+static uint32_t s_idle_t0_ms;                /* RESTART_IDLE_TIMER and every button event in STANDBY (T16) */
 
 /* What the LED pins hold now, so a pin is written only when its level changes. */
 static indicator_leds_t s_leds_out;
@@ -219,31 +219,9 @@ static const char *level_letter(fsm_level_t l)
     return (l == FSM_LVL_ALARM) ? "A" : (l == FSM_LVL_WARNING) ? "W" : "N";
 }
 
-/* Until T16: "deep sleep" = all LEDs off, wait for both buttons to be released (ADR-004 does the
- * same before the real sleep: a held button would wake the chip at once), then a software
- * restart, which comes back as BOOT -> NORMAL. Never in ALARM: the table has no such cell. */
-static void deep_sleep_stub(void)
-{
-    ESP_LOGW(TAG, "deep sleep is T16: LEDs off, restart after both buttons are released");
-    (void)hal_gpio_led_set(PIN_LED_GREEN, false);
-    (void)hal_gpio_led_set(PIN_LED_YELLOW, false);
-    (void)hal_gpio_led_set(PIN_LED_RED, false);
-    (void)hal_ledc_set_duty(0U);
-    for (;;) {
-        bool ack_high = false;
-        bool mode_high = false;
-        hal_gpio_button_read_both(PIN_BTN_ACK, PIN_BTN_MODE, &ack_high, &mode_high);
-        if (ack_high && mode_high) {
-            break; /* pull-up buttons: HIGH = released */
-        }
-        /* T14: waiting for the release IS this loop's job, and a user may hold a button for many
-         * seconds; without this feed the watchdog would reboot us as "control" hung. */
-        (void)hal_wdt_feed();
-        vTaskDelay(pdMS_TO_TICKS(APP_CONTROL_LOOP_MS));
-    }
-    vTaskDelay(pdMS_TO_TICKS(100)); /* let the last log line leave the UART */
-    hal_sys_restart();
-}
+/* T16 (ADR-004, TASKS.md T16 step 1): the real deep sleep. Defined further down, after the standby code
+ * it needs (bus ownership, wake mask). Never returns: the wake is a reset. */
+static void enter_deep_sleep(void);
 
 /* §7 test mode 1 (T14): a processing hang. The loop spins with interrupts ON, so the task watchdog's
  * interrupt still runs on this core and fires after 1 s, naming "control". Nothing feeds any more.
@@ -269,6 +247,7 @@ static void simulate_crash(void)
 
 /* Defined further down with the other event handlers; the standby cycle produces windows too. */
 static void handle_window(const analysis_result_t *w, window_stats_t *ws, uint32_t t_ms, uint32_t rate_hz);
+static void fsm_event(fsm_event_t ev, uint32_t t_ms); /* T16: the idle timer feeds the FSM */
 
 static const char *TAG_MPU6050 = "mpu6050";
 static const char *TAG_BMP280 = "bmp280";
@@ -431,6 +410,68 @@ static void standby_tick(window_stats_t *ws, uint32_t t_ms)
     }
 }
 
+/* T16 step 3: 60 s without an event in STANDBY → IDLE_TIMEOUT → SLEEP. Not while a press is being
+ * decoded or a dump is printing: those are "something happening". Called every standby pass. */
+static void standby_idle_check(uint32_t t_ms)
+{
+    if (!s_sb.on || (t_ms - s_idle_t0_ms) < APP_IDLE_TIMEOUT_MS || !buttons_idle() || s_dump.active) {
+        return;
+    }
+    fsm_event((fsm_event_t){.type = FSM_EV_IDLE_TIMEOUT, .level = FSM_LVL_NORMAL}, t_ms);
+}
+
+static void enter_deep_sleep(void)
+{
+    /* 1. Sensors to sleep. In STANDBY this task owns the bus; from active mode (MODE hold in NORMAL)
+     *    the sampler is parked first, so the bus still has one user at a time (T15 decision A). */
+    const sampler_config_t *cfg = sampler_config();
+    const bool own_bus = s_sb.on || (cfg != NULL && sampler_park(APP_SAMPLER_HANDOFF_TIMEOUT_MS));
+    if (own_bus && cfg != NULL) {
+        (void)hal_gpio_int_enable(false);
+        esp_err_t err = mpu6050_sleep(cfg->mpu);
+        if (err != ESP_OK) {
+            standby_bus_fault();
+        }
+        if (cfg->bmp != HAL_I2C_DEV_INVALID) {
+            uint8_t ctrl_meas = 0U;
+            err = bmp280_set_mode(cfg->bmp, BMP280_MODE_SLEEP, &ctrl_meas);
+            if (err != ESP_OK) {
+                standby_bus_fault();
+            }
+        }
+    } else {
+        ESP_LOGW(TAG, "deep sleep: sensors not put to sleep (no bus)");
+    }
+
+    /* 2. LEDs off: the operator sees "asleep" while still holding the button. */
+    (void)hal_gpio_led_set(PIN_LED_GREEN, false);
+    (void)hal_gpio_led_set(PIN_LED_YELLOW, false);
+    (void)hal_gpio_led_set(PIN_LED_RED, false);
+    (void)hal_ledc_set_duty(0U);
+
+    /* 3. Wait until both buttons are released (ADR-004). */
+    for (;;) {
+        bool ack_high = false;
+        bool mode_high = false;
+        hal_gpio_button_read_both(PIN_BTN_ACK, PIN_BTN_MODE, &ack_high, &mode_high);
+        if (ack_high && mode_high) {
+            break; /* pull-up buttons: HIGH = released */
+        }
+        (void)hal_wdt_feed(); /* waiting IS this loop's job; a hold can last many seconds (T14) */
+        vTaskDelay(pdMS_TO_TICKS(APP_CONTROL_LOOP_MS));
+    }
+
+    /* 4. Count the cycle in the black-box header (CRC-covered, survives the sleep, §8), log it. */
+    blackbox_sleep_cycle_inc(s_bb);
+    const uint32_t cycles = blackbox_sleep_cycles(s_bb);
+    const uint32_t t = now_ms();
+    blackbox_add(s_bb, BB_EV_SLEEP, 0U, (uint16_t)cycles, t);
+    ESP_LOGI(TAG, "SLEEP cycle=%" PRIu32 " t=%" PRIu32, cycles, t);
+
+    /* 5. Arm EXT1 on both buttons and sleep. IDF flushes the UART first. */
+    hal_sleep_deep(BTN_WAKE_MASK);
+}
+
 /* End of a standby pass: light-sleep until the next 100 ms boundary, unless something is still going on.
  * Light sleep pauses the 1 kHz button tick, so the decoder must be idle (a 300 ms double-press window
  * would otherwise only count the awake milliseconds), and nothing may be queued or waiting to print. */
@@ -543,7 +584,7 @@ static void apply(fsm_actions_t r, fsm_event_t ev, uint32_t t_ms)
                          monitor_fsm_state_name(r.to), monitor_fsm_event_name(ev.type), t_ms);
                 s_state_log.pending = false;
             }
-            deep_sleep_stub();
+            enter_deep_sleep();
             break;
         default:
             break;
@@ -632,6 +673,9 @@ static void handle_button(const app_btn_evt_t *b, uint32_t t_ms)
 
     /* Every button event, also the ones the FSM ignores (docs/fsm.md): arg = btn_event_type_t. */
     blackbox_add(s_bb, BB_EV_BUTTON, (uint8_t)type, 0U, t_ms);
+    if (s_sb.on) {
+        s_idle_t0_ms = t_ms; /* T16: any button event is "something happens" (§8) */
+    }
     if (press) {
         indicator_note_press(&s_ind, t_ms); /* green restarts its ON phase: the visible reaction */
     }
@@ -764,8 +808,16 @@ static void control_task(void *arg)
         ESP_LOGW(TAG, "reset code: %d red flashes (%s)", reset.code, reset.name);
     }
     monitor_fsm_init(&s_fsm);
-    /* T16 sends WAKE here after a deep-sleep wake; T14 starts the reset-code overlay. */
-    fsm_event((fsm_event_t){.type = FSM_EV_BOOT, .level = FSM_LVL_NORMAL}, now_ms());
+    /* T16: after a deep-sleep wake the FSM starts in STANDBY (WAKE), otherwise in NORMAL (BOOT).
+     * WAKE enters STANDBY, which parks the sampler: wait until it has brought the sensors up. */
+    if (reset.code == HAL_RESET_DEEPSLEEP) {
+        if (!sampler_wait_ready(APP_SAMPLER_READY_TIMEOUT_MS)) {
+            ESP_LOGW(TAG, "wake: sampler not ready, standby will stay at 1 kHz");
+        }
+        fsm_event((fsm_event_t){.type = FSM_EV_WAKE, .level = FSM_LVL_NORMAL}, now_ms());
+    } else {
+        fsm_event((fsm_event_t){.type = FSM_EV_BOOT, .level = FSM_LVL_NORMAL}, now_ms());
+    }
 
     /* T14 (ADR-003): watched from here on. Not fatal on failure, only logged (same as the sampler). */
     const esp_err_t wdt_err = hal_wdt_subscribe_self();
@@ -789,7 +841,8 @@ static void control_task(void *arg)
             handle_fault(&evt.fault, t);
         }
         if (s_sb.on) {
-            standby_tick(&ws, t); /* the 100 ms sample, when due */
+            standby_tick(&ws, t);  /* the 100 ms sample, when due */
+            standby_idle_check(t); /* T16: 60 s without an event → deep sleep (never returns) */
         }
         refresh_leds(t); /* writes only pins that change, so after handle_button() it costs nothing */
         print_state_log();

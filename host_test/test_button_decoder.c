@@ -333,6 +333,55 @@ static void test_works_across_the_32_bit_ms_wrap(void)
     expect_sequence(&s, want, 3);
 }
 
+/* T16: the press that woke the chip is consumed: held at start, released later, no event at all. */
+static void test_mode_held_at_start_gives_nothing_even_after_2500_ms(void)
+{
+    sim_t s;
+    sim_init(&s, 1000);
+    button_decoder_start_held(&s.dec, false, true);
+    hold(&s, false, true, 2500); /* longer than long_ms: still no LONG */
+    hold(&s, false, false, 500); /* release: no SHORT */
+    TEST_ASSERT_EQUAL_UINT32(0, s.log.n);
+    TEST_ASSERT_TRUE(button_decoder_idle(&s.dec));
+    hold(&s, false, true, 50); /* the NEXT press counts as usual */
+    hold(&s, false, false, 400);
+    const btn_event_type_t want[] = {BTN_MODE_PRESS, BTN_MODE_SHORT};
+    expect_sequence(&s, want, 2);
+}
+
+static void test_ack_held_at_start_gives_no_press(void)
+{
+    sim_t s;
+    sim_init(&s, 1000);
+    button_decoder_start_held(&s.dec, true, false);
+    hold(&s, true, false, 300);
+    hold(&s, false, false, 100);
+    TEST_ASSERT_EQUAL_UINT32(0, s.log.n);
+    hold(&s, true, false, 50);
+    TEST_ASSERT_EQUAL_UINT32(1, count(&s, BTN_ACK_PRESS));
+}
+
+static void test_chord_held_at_start_gives_no_hang(void)
+{
+    sim_t s;
+    sim_init(&s, 1000);
+    button_decoder_start_held(&s.dec, true, true);
+    hold(&s, true, true, 4000);                                        /* would be a HANG if it were a real chord */
+    TEST_ASSERT_EQUAL_UINT32(0, button_decoder_chord_held_ms(&s.dec)); /* no yellow/red overlay either */
+    hold(&s, false, false, 500);
+    TEST_ASSERT_EQUAL_UINT32(0, s.log.n);
+    TEST_ASSERT_TRUE(button_decoder_idle(&s.dec));
+}
+
+static void test_nothing_held_at_start_changes_nothing(void)
+{
+    sim_t s;
+    sim_init(&s, 1000);
+    button_decoder_start_held(&s.dec, false, false);
+    press_ack(&s, 50, 50);
+    TEST_ASSERT_EQUAL_UINT32(1, count(&s, BTN_ACK_PRESS));
+}
+
 /* T15: idle = nothing in progress. Light sleep may only start then. */
 static void test_idle_only_when_nothing_is_in_progress(void)
 {
@@ -376,6 +425,10 @@ void run_button_decoder_tests(void)
     UnitySetTestFile(__FILE__);
     RUN_TEST(test_init_rejects_bad_timings);
     RUN_TEST(test_idle_only_when_nothing_is_in_progress);
+    RUN_TEST(test_mode_held_at_start_gives_nothing_even_after_2500_ms);
+    RUN_TEST(test_ack_held_at_start_gives_no_press);
+    RUN_TEST(test_chord_held_at_start_gives_no_hang);
+    RUN_TEST(test_nothing_held_at_start_changes_nothing);
     RUN_TEST(test_not_idle_while_events_wait_in_the_fifo);
     RUN_TEST(test_nothing_happens_when_nobody_touches_it);
     RUN_TEST(test_7_ms_bounce_burst_gives_one_press_stamped_at_first_contact);

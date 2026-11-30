@@ -59,6 +59,7 @@ typedef struct {
     bool long_sent;     /* MODE_LONG already given for this press */
     bool mode_in_chord; /* this MODE press was part of a chord: no SHORT / LONG from it */
     bool chord_active;
+    bool chord_consumed; /* T16: this chord was already held at start (the deep-sleep wake): no event */
     uint32_t t_chord_start_ms;
     uint32_t chord_held_ms; /* 0 unless both are held; one aligned 32-bit word, written once per feed */
     btn_event_t fifo[BUTTON_DECODER_FIFO_LEN];
@@ -70,6 +71,11 @@ typedef struct {
 /* Both buttons released and quiet. Returns false if a timing is 0 or out of order
  * (debounce_samples 1..255, long_ms < hang_ms < crash_ms). */
 bool button_decoder_init(button_decoder_t *d, const button_decoder_cfg_t *cfg);
+
+/* T16: call once after init, before the first feed, with the raw levels at boot. A button that is
+ * already down (the press that woke the chip from deep sleep) starts as "held and consumed": its
+ * release gives no event, not even a chord. Only its NEXT press counts (docs/fsm.md). */
+void button_decoder_start_held(button_decoder_t *d, bool ack_down, bool mode_down);
 
 /* One 1 ms tick. `*_down` = pressed (the caller maps the pin level). Returns at most one event;
  * BTN_NONE if nothing is due. now_ms may wrap (all comparisons are unsigned differences). */

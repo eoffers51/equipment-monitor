@@ -55,6 +55,10 @@ bool sampler_park(uint32_t timeout_ms);
  *  were set up without an error. */
 bool sampler_resume(uint32_t timeout_ms);
 
+/** T16: wait up to `timeout_ms` until the sampler has finished its sensor bring-up and runs its loop
+ *  (after a deep-sleep wake the FSM goes straight to STANDBY, which parks the sampler). */
+bool sampler_wait_ready(uint32_t timeout_ms);
+
 /** The sensors as the boot set them up. NULL until the sampler has booted (or if it has no MPU). */
 const sampler_config_t *sampler_config(void);
 

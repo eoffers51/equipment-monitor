@@ -137,8 +137,8 @@ _Static_assert(APP_I2C_SCAN_FIRST_ADDR <= APP_I2C_SCAN_LAST_ADDR && APP_I2C_SCAN
  * Analysis window 100 ms = 1 sample (learner's decision 2026-11-30, TASKS.md T15 amended): the threshold
  * counts a window as its whole length, so a 500 ms window made one tap count as 500 ms > 200 ms and
  * left standby. With 1-sample windows a tap is at most 100 ms (ignored) and a real exceedance needs
- * 3 samples in a row (300 ms > 200 ms), the same §2 rule as in active mode. The MPU wakes itself at 20 Hz (cycle mode; there is no 10 Hz).
- * Handoff: how long the control task waits for the sampler to park / resume (it parks within one
+ * 3 samples in a row (300 ms > 200 ms), the same §2 rule as in active mode. The MPU wakes itself at 20 Hz (cycle mode;
+ * there is no 10 Hz). Handoff: how long the control task waits for the sampler to park / resume (it parks within one
  * sample normally, within APP_SAMPLER_PARK_WAIT_MS if INT is dead). Parked, the sampler wakes every
  * 100 ms to feed the watchdog (learner's decision 2). */
 #define APP_STANDBY_PERIOD_US 100000
@@ -147,6 +147,13 @@ _Static_assert(APP_I2C_SCAN_FIRST_ADDR <= APP_I2C_SCAN_LAST_ADDR && APP_I2C_SCAN
 #define APP_STANDBY_LOG_PERIOD_US 1000000
 #define APP_SAMPLER_HANDOFF_TIMEOUT_MS 300U
 #define APP_SAMPLER_PARK_WAIT_MS 100U
+
+/* Deep sleep (T16, ADR-004, §8): after 60 s with no event in STANDBY. After a deep-sleep wake the
+ * control task waits up to APP_SAMPLER_READY_TIMEOUT_MS for the sensor bring-up (MPU reset alone is
+ * 100 ms) before it sends WAKE, because WAKE enters STANDBY, which parks the sampler. */
+#define APP_IDLE_TIMEOUT_MS 60000U
+#define APP_SAMPLER_READY_TIMEOUT_MS 1000U
+#define APP_SAMPLER_READY_POLL_MS 10U
 
 /* Period of the app_main loop. Timing inside the loop comes from the µs clock, not from
  * counting loops, so this only sets how quickly a change is noticed (at most this late). */

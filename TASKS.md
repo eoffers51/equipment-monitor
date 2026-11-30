@@ -42,7 +42,7 @@ Companion to `TASK.md` (the spec). Section numbers like **§2** refer to that fi
 | T13 | Black box in RTC RAM, dump on double press | Black box | §6 | `blackbox` | ☑ 2026-11-29 (RST loses the log: (a)/(b)/CQ2 amended, CQs deferred) |
 | T14 | Task watchdog, fault simulation, reset-cause flash code | Self-monitoring | §5, §7 | | ☑ 2026-11-29 (no hal_wdt_init / no name arg, CQs deferred) |
 | T15 | Standby: 10 Hz, sensor low-power modes, light sleep | Power | §8, §9 | | ☑ 2026-11-30 (100 ms window, blue off in standby, bmp280_set_mode, CQs deferred) |
-| T16 | Deep sleep after 60 s, button wake, sleep-cycle count | Power | §4, §6, §8 | | ☐ |
+| T16 | Deep sleep after 60 s, button wake, sleep-cycle count | Power | §4, §6, §8 | | ☑ 2026-11-30 (WAKE arg = pin mask, LED pins out of sleep isolation, CQs deferred) |
 | T17 | 10-minute soak: jitter, heap, latency table, alarm never sleeps | Integration | §8, §9 | | ☐ |
 | T18 | Final review + documentation | Wrap-up | all | | ☐ |
 

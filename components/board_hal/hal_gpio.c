@@ -31,7 +31,15 @@ esp_err_t hal_gpio_led_init(int gpio)
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
         .intr_type = GPIO_INTR_DISABLE,
     };
-    return gpio_config(&cfg);
+    const esp_err_t cfg_err = gpio_config(&cfg);
+    if (cfg_err != ESP_OK) {
+        return cfg_err;
+    }
+    /* T16 (found on the bench): CONFIG_ESP_SLEEP_GPIO_RESET_WORKAROUND=y makes IDF switch EVERY pin to an
+     * "isolated" sleep configuration (output off) during light sleep (sleep_gpio.c:122 / :418 in v6.1.1).
+     * An LED pin then only drives while the CPU is awake: the 100 ms standby flash became one or two
+     * millisecond flickers. Taking the pin out of that switch keeps its normal output level in light sleep. */
+    return gpio_sleep_sel_dis((gpio_num_t)gpio);
 }
 
 esp_err_t hal_gpio_led_set(int gpio, bool on)

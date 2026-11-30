@@ -118,14 +118,17 @@ btn_event_t button_decoder_feed(button_decoder_t *d, bool ack_down, bool mode_do
         d->mode_in_chord = true;
     } else if (!both && d->chord_active) {
         const uint32_t held = now_ms - d->t_chord_start_ms;
-        if (held >= d->cfg.crash_ms) {
+        if (d->chord_consumed) {
+            /* the wake chord: nothing */
+        } else if (held >= d->cfg.crash_ms) {
             push(d, BTN_CHORD_CRASH, 0U);
         } else if (held >= d->cfg.hang_ms) {
             push(d, BTN_CHORD_HANG, 0U);
         }
         d->chord_active = false;
+        d->chord_consumed = false;
     }
-    d->chord_held_ms = d->chord_active ? (now_ms - d->t_chord_start_ms) : 0U;
+    d->chord_held_ms = (d->chord_active && !d->chord_consumed) ? (now_ms - d->t_chord_start_ms) : 0U;
 
     if (d->mode_state == MODE_ST_HELD && !d->long_sent && !d->mode_in_chord && !d->ack.stable &&
         (now_ms - d->t_mode_press_ms) >= d->cfg.long_ms) {
@@ -169,6 +172,19 @@ const char *button_decoder_event_name(btn_event_type_t type)
         return "CHORD_CRASH";
     default:
         return "?";
+    }
+}
+
+void button_decoder_start_held(button_decoder_t *d, bool ack_down, bool mode_down)
+{
+    /* Debounced "down" from the start, so no PRESS edge ever comes for this press. mode_state stays
+     * IDLE: a release in IDLE gives nothing (no SHORT, no LONG, see mode_release()). */
+    d->ack.stable = ack_down;
+    d->mode.stable = mode_down;
+    if (ack_down && mode_down) {
+        d->chord_active = true; /* set here, so the first feed does not start a countable chord */
+        d->chord_consumed = true;
+        d->mode_in_chord = true;
     }
 }
 

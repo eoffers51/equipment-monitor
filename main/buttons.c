@@ -74,6 +74,17 @@ bool buttons_start(void)
         ESP_LOGE(TAG, "button pins");
         return false;
     }
+    /* T16: a button still down now is the press that woke the chip (or one held through a reset): it is
+     * consumed, so a MODE wake press cannot toggle STANDBY -> NORMAL at once (docs/fsm.md). */
+    bool ack_high = true;
+    bool mode_high = true;
+    hal_gpio_button_read_both(PIN_BTN_ACK, PIN_BTN_MODE, &ack_high, &mode_high);
+    button_decoder_start_held(&s_dec, !ack_high, !mode_high);
+    s_idle = button_decoder_idle(&s_dec);
+    if (!ack_high || !mode_high) {
+        ESP_LOGI(TAG, "held at boot: ack=%d mode=%d (consumed)", (int)!ack_high, (int)!mode_high);
+    }
+
     /* Started last: from here on the ISR owns s_dec and s_tick_ms. */
     const esp_err_t err = hal_tick_start(APP_TICK_PERIOD_US, tick_cb, NULL);
     if (err != ESP_OK) {

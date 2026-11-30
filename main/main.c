@@ -66,6 +66,7 @@
 #include "hal_i2c.h"
 #include "hal_ledc.h"
 #include "hal_rtcmem.h"
+#include "hal_sleep.h"
 #include "hal_sys.h"
 #include "hal_time.h"
 
@@ -382,6 +383,17 @@ void app_main(void)
 
     /* First, before any task runs: the RESET record must be the first entry of this boot (§6). */
     blackbox_start(&reset);
+
+    /* T16 step 2: after a deep-sleep wake, the WAKE record follows the RESET record: which button woke
+     * us (EXT1 pin mask; GPIO4/5 fit in the 8-bit arg) and the sleep-cycle count from the header. */
+    if (reset.code == HAL_RESET_DEEPSLEEP) {
+        hal_wake_info_t wake;
+        hal_sleep_wake_info(&wake);
+        const uint32_t cycles = blackbox_sleep_cycles(&s_bb);
+        blackbox_add(&s_bb, BB_EV_WAKE, (uint8_t)(wake.ext1_pins & 0xFFU), (uint16_t)cycles, tick_ms());
+        ESP_LOGI(TAG_BOOT, "reset_reason=%d (%s) wake=%s pins=0x%02" PRIx64 " cycles=%" PRIu32, reset.code, reset.name,
+                 ((wake.causes & HAL_WAKE_EXT1) != 0U) ? "EXT1" : "OTHER", wake.ext1_pins, cycles);
+    }
 
     /* All four LEDs start as LOW outputs. Blue too: LEDC only takes over the pin's output
      * signal, so the GPIO setup still decides the pulls (both off) and the level before PWM. */

@@ -22,7 +22,7 @@ typedef enum {
     BB_EV_LEVEL = 4,     /* arg = signal (0 vibration, 1 temperature), aux = new level */
     BB_EV_I2C_FAULT = 5, /* arg = 0, aux = error count when the counter crossed its step */
     BB_EV_SLEEP = 6,     /* T16: arg = 0, aux = sleep cycles (low 16 bits) */
-    BB_EV_WAKE = 7,      /* T16: arg = wake cause, aux = sleep cycles (low 16 bits) */
+    BB_EV_WAKE = 7, /* T16: arg = EXT1 pin mask (bit n = GPIOn, buttons 4/5 → 0x10/0x20/0x30), aux = sleep cycles */
 } bb_type_t;
 
 /* One event, 8 bytes (ADR-002). Field order puts the uint32_t first, so there is no padding. */

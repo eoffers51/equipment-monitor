@@ -62,7 +62,15 @@ The spec's "10 times per second" and "cycle mode" cannot both be satisfied by th
 - **Sleep only when idle:** the button tick pauses in light sleep, so the control task sleeps only when the decoder is idle (`button_decoder_idle()`), nothing is queued and no dump or state line is pending.
 - **Blue off in standby** (deviation from §5): LEDC stops in light sleep (default `LEDC_SLEEP_MODE_NO_ALIVE_NO_PD`); `LEDC_SLEEP_MODE_KEEP_ALIVE` would need an RC_FAST clock running through every sleep. See docs/fsm.md.
 
+## Amendment 2026-11-30 (T16)
+
+- **LED pins keep their level in light sleep:** `CONFIG_ESP_SLEEP_GPIO_RESET_WORKAROUND=y` (default on the S3) switches every pin to an isolated sleep configuration; `hal_gpio_led_init()` now calls `gpio_sleep_sel_dis()` for each LED pin. Found on the bench in T16 (green showed 1-2 ms flickers instead of the 100 ms standby flash); T15's "green OK by eye" was wrong.
+- **Deep-sleep entry** (`enter_deep_sleep()` in the control task): park the sampler if active → MPU `SLEEP` (0x40) + BMP280 sleep → LEDs off → wait for release → `sleep_cycles++` + SLEEP record → `hal_sleep_deep()`: clear ALL wake sources first (the light-sleep timer/GPIO wakes are still armed), `rtc_gpio_init` + pull-up on GPIO4/5, `RTC_PERIPH` ON, EXT1 ANY_LOW. Bench: GPIO4 = GPIO5 = 3.2 V (the board's 3V3 rail) in deep sleep, so the external 10 kΩ fallback is not needed.
+- **WAKE record:** arg = EXT1 pin mask (0x10 ACK / 0x20 MODE), aux = sleep cycles. A very short MODE tap once gave `pins=0x00` (cause EXT1): the status register did not show the pin; a held press gives 0x20. Diagnostic only, no decision depends on it.
+- **Wake press consumed:** `button_decoder_start_held()` at boot; a chord held at boot gives no HANG/CRASH either.
+- **Boot after wake:** the control task waits for the sampler's bring-up (`sampler_wait_ready()`), then sends WAKE (→ STANDBY parks the sampler).
+
 ## Action Items
 1. [x] T15: `mpu6050_set_cycle_mode(20 Hz)`, `bmp280_set_mode()` (instead of `bmp280_forced_read()`), `hal_sleep_light_until(deadline, wake_gpios)`, standby loop in the control task, latency log (see the amendment).
-2. [ ] T16: `SLEEP` state, wait-for-release, EXT1 arming, boot-time wake decoding, sleep-cycle counter.
-3. [ ] T16: meter check of the button pins during deep sleep (3.3 V expected); fallback to external pull-ups if not.
+2. [x] T16: `SLEEP` state, wait-for-release, EXT1 arming, boot-time wake decoding, sleep-cycle counter.
+3. [x] T16: meter check of the button pins during deep sleep (3.3 V expected); fallback to external pull-ups if not.

@@ -579,3 +579,36 @@ I2C fault (temp_err=8 in one second), not a firmware fault. Control stack_free 7
 ### Control questions
 
 Deferred to the end of the project (learner's decision, 2026-11-29).
+
+## T16 Deep sleep after 60 s, button wake, sleep-cycle count (2026-11-30)
+
+### Results
+
+Code by Claude on request. Deep-sleep entry (control task): park the sampler if active → MPU SLEEP
+(PWR_MGMT_1 0x40) + BMP280 sleep → LEDs off → wait for both buttons released → sleep_cycles++ and
+SLEEP record → hal_sleep_deep(): clear all wake sources (the standby timer was still armed), RTC
+pull-up on GPIO4/5, RTC_PERIPH on, EXT1 ANY_LOW. Boot after the wake: RESET 8, then WAKE(pin mask,
+cycles), FSM WAKE → STANDBY; a button held at boot is consumed (button_decoder_start_held, chord too).
+Idle timer 60 s in STANDBY, restarted by every button event.
+Prediction (GPIO4 in deep sleep): not given.
+
+| Item | Target | Measured | |
+|---|---|---|---|
+| Idle → SLEEP | 60 ± 1 s | 60.006 / 60.001 / 60.004 s | ✅ |
+| ACK wake | reset 8, EXT1, pins=0x10, cycles=1 | exactly that | ✅ |
+| Cycle count | 1, 2, 3 | 1, 2, 3 | ✅ |
+| MODE wake | pins=0x20 | 0x20 (1 s press); one very short tap gave 0x00 | ✅ |
+| MODE hold | SLEEP within 1 s after release | MODE_LONG t=22541, SLEEP t=26305 right after release (held 5.8 s) | ✅ |
+| Dump across the sleep | before + SLEEP + RESET 8 + WAKE | SLEEP 0 1, RESET 8, WAKE 32 1, STATE STANDBY | ✅ |
+| GPIO4 / GPIO5 in deep sleep | 3.3 ± 0.1 V | 3.2 / 3.2 V (the 3V3 rail) | ✅ |
+| GPIO11–14 in deep sleep | 0.0 ± 0.1 V | 0 V | ✅ |
+| After wake | STANDBY, no MODE action | "held at boot: mode=1 (consumed)", STANDBY; next MODE tap → NORMAL | ✅ |
+
+Debugging: green in standby showed "2 double flashes" (before and after a deep sleep). Cause: IDF
+isolates every pin in light sleep (CONFIG_ESP_SLEEP_GPIO_RESET_WORKAROUND), so the LED only lit in the
+1-5 ms awake moments. Fix: gpio_sleep_sel_dis() on the LED pins → one clean flash every 2 s.
+Correction to T15: its "green 2.00 s by eye OK" was these flickers; T15's green item passes only now.
+
+### Control questions
+
+Deferred to the end of the project (learner's decision, 2026-11-29).

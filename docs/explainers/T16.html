@@ -1,0 +1,800 @@
+<title>T16 Deep Sleep Wake</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: one reading column, same look as T06-T15; ideas -> done when -> the trip (chip picture + steps) -> black box ring -> level vs edge trace -> pins in deep sleep -> predict -> your turn */
+:root {
+  --bg: #f3f5f8; --panel: #ffffff; --fg: #18202b; --muted: #5a6676; --line: #d5dbe4;
+  --accent: #1f4fa8; --accent-soft: #e3ebf8; --hot: #b45a00; --hot-soft: #fbeedd; --ok: #1d7a46; --ok-soft: #e1f2e8;
+  --bus: #6b3fa0; --bus-soft: #efe6f8; --alarm: #b3261e; --alarm-soft: #fbe4e2; --led-off: #e3e6ea; --warn: #b38600;
+  --sleep: #dfe5f0; --off: #eceef1;
+  --display: "Space Grotesk", "Segoe UI", sans-serif; --body: "IBM Plex Sans", "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0f141b; --panel: #171e28; --fg: #e3e8ef; --muted: #96a2b3; --line: #2b3646;
+  --accent: #7ea6ef; --accent-soft: #1c2a43; --hot: #f0a04b; --hot-soft: #3a2a17; --ok: #5cc98a; --ok-soft: #173326;
+  --bus: #b892ec; --bus-soft: #2c2140; --alarm: #ff8a80; --alarm-soft: #3d1e1c; --led-off: #2a323d; --warn: #e8c14a; --sleep: #1e2738; --off: #141a22; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #0f141b; --panel: #171e28; --fg: #e3e8ef; --muted: #96a2b3; --line: #2b3646;
+  --accent: #7ea6ef; --accent-soft: #1c2a43; --hot: #f0a04b; --hot-soft: #3a2a17; --ok: #5cc98a; --ok-soft: #173326;
+  --bus: #b892ec; --bus-soft: #2c2140; --alarm: #ff8a80; --alarm-soft: #3d1e1c; --led-off: #2a323d; --warn: #e8c14a; --sleep: #1e2738; --off: #141a22; color-scheme: dark }
+* { box-sizing: border-box; min-width: 0; }
+body { background: var(--bg); color: var(--fg); font: 16px/1.55 var(--body); overflow-x: clip; }
+.wrap { max-width: 980px; margin: 0 auto; padding-block: 32px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 28px; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; }
+h1 { font-size: 2rem; line-height: 1.1; } h2 { font-size: 1.35rem; } h3 { font-size: 1.05rem; }
+p { margin: 0; max-width: 70ch; }
+ul, ol { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 6px; }
+.eyebrow { font: 600 .8rem var(--mono); color: var(--accent); }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 22px; display: flex; flex-direction: column; gap: 14px; }
+code, .mono { font-family: var(--mono); font-size: .92em; overflow-wrap: anywhere; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; font-variant-numeric: tabular-nums; width: 100%; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: .82rem; color: var(--muted); font-weight: 600; }
+.note { color: var(--muted); font-size: .9rem; }
+.concepts { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.concept { border: 1px solid var(--line); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 6px; }
+.concept b { font-family: var(--display); font-size: 1.02rem; }
+.done ul { padding-left: 1.6em; }
+.done li { list-style: none; position: relative; }
+.done li::before { content: ""; position: absolute; left: -1.5em; top: .3em; width: .9em; height: .9em; border: 2px solid var(--accent); border-radius: 3px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.btn { font: 500 .88rem var(--mono); border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 6px; padding: 8px 12px; min-height: 44px; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; }
+.btn:hover { border-color: var(--fg); }
+.btn.ev { border-color: var(--accent); color: var(--accent); }
+.btn.rs { border-color: var(--ok); color: var(--ok); }
+.btn.bad { border-color: var(--alarm); color: var(--alarm); }
+.btn.hold.down { background: var(--accent); color: var(--panel); }
+.btn:disabled { opacity: .45; cursor: default; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--hot); outline-offset: 2px; }
+label { font-size: .95rem; display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+select { font: .9rem var(--mono); border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 6px; padding: 6px 8px; min-height: 40px; }
+.statusbar { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
+.stat > span { font-size: .8rem; color: var(--muted); }
+.stat b { font: 600 1.02rem var(--mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.logbox { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: .8rem/1.6 var(--mono); height: 12em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.logbox .e { color: var(--alarm); font-weight: 600; } .logbox .b { color: var(--ok); font-weight: 600; } .logbox .s { color: var(--muted); } .logbox .z { color: var(--accent); } .logbox .w { color: var(--hot); font-weight: 600; }
+.predict { border: 2px solid var(--hot); background: var(--hot-soft); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+.turn { border: 2px dashed var(--accent); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.fig { position: relative; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.fig > svg { display: block; width: 100%; }
+svg text { fill: var(--fg); font-family: var(--mono); font-size: 13px; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
+svg .mut { fill: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: .85rem; color: var(--muted); }
+.sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 5px; }
+/* the trip: rail of stations */
+.rail { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.rail li { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; font: 600 .9rem var(--display); transition: background .2s, border-color .2s; }
+.rail li span { font: 400 .8rem var(--body); color: var(--muted); }
+.rail li.on { background: var(--accent-soft); border-color: var(--accent); }
+.rail li.on.deep { background: var(--sleep); }
+.trip { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+/* chip picture */
+.pkg { border: 2px solid var(--fg); border-radius: 12px; padding: 12px; display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 10px; position: relative; background: var(--panel); }
+.pkg-name { grid-column: 1 / -1; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; font: 600 .85rem var(--mono); }
+.dom { border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+.dom h3 { font-size: .92rem; display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.dom.dig { background: var(--hot-soft); border: 1px solid var(--hot); }
+.dom.rtc { background: var(--ok-soft); border: 1px solid var(--ok); }
+.blocks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.blk { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 6px 8px; font-size: .82rem; line-height: 1.3; display: flex; flex-direction: column; gap: 2px; transition: opacity .3s, background .3s; }
+.blk b { font: 600 .85rem var(--mono); }
+.blk.wide { grid-column: 1 / -1; }
+.pwr { font: 700 .72rem var(--mono); padding: 1px 6px; border-radius: 8px; background: var(--ok); color: var(--panel); align-self: flex-start; }
+.pkg.deep .dom.dig { background: var(--off); border-style: dashed; border-color: var(--muted); }
+.pkg.deep .dom.dig .blk { opacity: .45; background: transparent; border-style: dashed; }
+.pkg.deep .dom.dig .pwr { background: var(--muted); }
+.pins { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 14px; font: .82rem var(--mono); }
+.pin { display: inline-flex; gap: 6px; align-items: center; }
+.lvl { font-weight: 700; padding: 0 6px; border-radius: 4px; border: 1px solid var(--line); }
+.lvl.lo { background: var(--alarm-soft); color: var(--alarm); border-color: var(--alarm); }
+.led { width: 18px; height: 18px; border-radius: 50%; background: var(--led-off); border: 2px solid var(--c); flex: none; }
+.led.lit { background: var(--c); box-shadow: 0 0 10px var(--c); }
+.ledrow { display: flex; gap: 8px 16px; align-items: center; flex-wrap: wrap; font-size: .85rem; }
+.ledrow > span { display: inline-flex; gap: 6px; align-items: center; }
+.big { font: 700 clamp(2rem, 6vw, 2.8rem)/1 var(--display); font-variant-numeric: tabular-nums; }
+.bar { height: 10px; border-radius: 5px; background: var(--bg); border: 1px solid var(--line); overflow: hidden; }
+.bar > i { display: block; height: 100%; background: var(--accent); width: 100%; transition: width .1s linear; }
+.panel { border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.steps2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+.steps { list-style: none; padding: 0; gap: 4px; counter-reset: st; }
+.steps li { counter-increment: st; border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px 5px 2.2em; position: relative; font-size: .88rem; transition: background .2s, border-color .2s; }
+.steps li::before { content: counter(st); position: absolute; left: .7em; top: 5px; font: 700 .82rem var(--mono); color: var(--muted); }
+.steps li.now { background: var(--accent-soft); border-color: var(--accent); }
+.steps li.wait { background: var(--hot-soft); border-color: var(--hot); }
+.steps li.did { color: var(--muted); }
+/* black box ring */
+.ringgrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 16px; align-items: start; }
+.ringfig { aspect-ratio: 1 / 1; max-width: 440px; width: 100%; margin: 0 auto; }
+.ringfig svg text { font-size: 12px; }
+.radios { display: flex; flex-direction: column; gap: 6px; }
+.radios label { font-size: .92rem; }
+.dump { height: 18em; }
+/* level vs edge trace */
+.trace { min-height: 190px; }
+/* pins in deep sleep */
+.circs { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+.circ { border: 1px solid var(--line); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.circ svg { width: 100%; max-width: 280px; margin: 0 auto; display: block; }
+.circ svg .w { stroke: var(--fg); stroke-width: 2; fill: none; }
+.circ svg .w.dim { stroke: var(--muted); stroke-dasharray: 4 4; opacity: .6; }
+.circ svg .chipb { stroke: var(--muted); stroke-dasharray: 5 4; fill: none; }
+.meter { display: flex; flex-direction: column; gap: 4px; font: .85rem var(--mono); }
+.vbar { height: 14px; border-radius: 4px; border: 1px solid var(--line); background: var(--bg); position: relative; overflow: hidden; }
+.vbar > i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--ok); transition: width .15s; }
+.vbar.float > i { width: 100% !important; background: repeating-linear-gradient(45deg, var(--hot-soft) 0 6px, var(--hot) 6px 8px); }
+.tgt { border-left: 4px solid var(--accent); background: var(--accent-soft); border-radius: 6px; padding: 10px 14px; }
+@media (max-width: 760px) { .trip, .ringgrid { grid-template-columns: minmax(0, 1fr); } .rail { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); } }
+@media (max-width: 600px) { section { padding: 16px; } h1 { font-size: 1.7rem; } .pkg { grid-template-columns: minmax(0, 1fr); } table { font-size: 13px; } th, td { padding: 6px 4px; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<div class="wrap">
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="eyebrow">Equipment Health Monitor · Phase 7 · T16</span>
+  <h1>Deep sleep: the wake is a reset</h1>
+  <p>After 60 s with nothing happening in standby, or after a long MODE press, the device switches almost the whole chip off. A button press brings it back. But the chip does not continue where it stopped: it starts again from the bootloader. Only a small part of the chip, the RTC domain, keeps power and remembers.</p>
+</header>
+
+<section>
+  <h2>Three new ideas</h2>
+  <div class="concepts">
+    <div class="concept"><b>Deep sleep</b><span>Power stays only in the RTC domain: a timer, the RTC controller, RTC slow memory and the RTC pins. The wake is a reset: <code>esp_reset_reason()</code> returns <code>ESP_RST_DEEPSLEEP</code> (8) and normal RAM is lost.</span></div>
+    <div class="concept"><b>EXT1 wake</b><span>The RTC controller watches a set of RTC pins (GPIO 0–21 on the S3). With <code>ESP_EXT1_WAKEUP_ANY_LOW</code> the chip wakes when any of them is low.</span></div>
+    <div class="concept"><b>The wake press is consumed</b><span>The press that wakes the chip becomes the <code>WAKE</code> entry only. A button that is already down when the decoder starts is "already held": no event until it is released (docs/fsm.md).</span></div>
+  </div>
+</section>
+
+<section class="done">
+  <h2>Done when</h2>
+  <ul>
+    <li>Log: <code>SLEEP cycle=1</code> 60 ± 1 s after the last event in standby, then silence. ACK press → <code>boot: reset_reason=8 (DEEPSLEEP) wake=EXT1 pins=0x10 cycles=1</code>. Three cycles log <code>cycles=1</code>, <code>2</code>, <code>3</code>. A wake by MODE shows <code>pins=0x20</code>.</li>
+    <li>MODE hold ≈ 2.5 s (ACK up) → <code>MODE_LONG</code> → <code>SLEEP cycle=4</code> within 1 s <b>after release</b>. The timestamps show the wait for release.</li>
+    <li>The dump after the wake has the entries from before the sleep, <code>SLEEP</code>, <code>RESET 8</code>, <code>WAKE</code>.</li>
+    <li>Meter during deep sleep: GPIO4 = GPIO5 = 3.3 ± 0.1 V (if not: fit the BOM's 10 kΩ pull-ups and repeat); GPIO11–14 = 0.0 ± 0.1 V.</li>
+    <li>After the wake the device is in <code>STANDBY</code> (green slow blink) and the waking press did no MODE action.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>1. One trip: standby → deep sleep → wake</h2>
+  <p>Hold the buttons with the mouse, a finger or the keyboard (Space). Let the idle timer run out (the "+10 s" button lets time pass with no event), or hold MODE for more than 2 s. Then press a button to wake the chip. The entry and boot steps are slowed down so you can read them.</p>
+  <ol class="rail" id="rail">
+    <li data-p="STANDBY">Standby<span>idle timer runs</span></li>
+    <li data-p="ENTRY">SLEEP entry<span>8 steps</span></li>
+    <li data-p="DEEP">Deep sleep<span>only RTC has power</span></li>
+    <li data-p="BOOT">Reset + boot<span>from the bootloader</span></li>
+    <li data-p="BACK">Standby again<span>WAKE event</span></li>
+  </ol>
+  <div class="trip">
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <div class="pkg" id="pkg" aria-label="ESP32-S3 power domains">
+        <div class="pkg-name"><span>ESP32-S3</span><span id="pkg-st" class="mono">awake</span></div>
+        <div class="dom dig">
+          <h3>Digital domain <span class="pwr" id="pwr-dig">ON</span></h3>
+          <div class="blocks">
+            <div class="blk"><b>CPU 0 + CPU 1</b>your tasks</div>
+            <div class="blk"><b>SRAM</b>variables, stacks, FreeRTOS</div>
+            <div class="blk"><b>I2C · LEDC</b>sensors, blue PWM</div>
+            <div class="blk"><b>UART · gptimer</b>console, 1 kHz tick</div>
+            <div class="blk wide"><b>40 MHz crystal</b>the main clock</div>
+          </div>
+        </div>
+        <div class="dom rtc">
+          <h3>RTC domain <span class="pwr">ON</span></h3>
+          <div class="blk"><b>RTC timer + controller</b>EXT1 watches GPIO4 | GPIO5</div>
+          <div class="blk"><b>RTC slow memory</b>black box at <code>0x50000034</code>, CRC-16</div>
+          <div class="blk"><b>RTC_PERIPH</b>RTC IO pull-ups on GPIO4/5 · <code>esp_sleep_pd_config(…, ON)</code></div>
+        </div>
+        <div class="pins">
+          <span class="pin">GPIO4 ACK <span class="lvl" id="lv-ack">H</span></span>
+          <span class="pin">GPIO5 MODE <span class="lvl" id="lv-mode">H</span></span>
+        </div>
+      </div>
+      <div class="ledrow" aria-label="LEDs and sensors">
+        <span><i class="led" id="led-g" style="--c:#2fae5b"></i>green</span>
+        <span><i class="led" style="--c:#e0b400"></i>yellow</span>
+        <span><i class="led" style="--c:#e0362c"></i>red</span>
+        <span><i class="led" style="--c:#3a78ff"></i>blue</span>
+        <span class="note">MPU-6050: <b id="s-mpu" class="mono">cycle 20 Hz</b></span>
+        <span class="note">BMP280: <b id="s-bmp" class="mono">forced</b></span>
+      </div>
+    </div>
+    <div class="panel">
+      <div>
+        <div class="note" id="idle-lab">Idle timer: SLEEP in</div>
+        <div class="big" id="idle-v">60.0 s</div>
+      </div>
+      <div class="bar" aria-hidden="true"><i id="idle-bar"></i></div>
+      <div class="statusbar">
+        <div class="stat"><span>FSM state</span><b id="t-fsm">STANDBY</b></div>
+        <div class="stat"><span>t_ms (esp_timer)</span><b id="t-ms">0</b></div>
+        <div class="stat"><span>sleep_cycles</span><b id="t-cyc">0</b></div>
+        <div class="stat"><span>deep sleep for</span><b id="t-deep">–</b></div>
+      </div>
+      <div class="row">
+        <button class="btn hold ev" id="h-ack" aria-pressed="false">ACK (hold)</button>
+        <button class="btn hold ev" id="h-mode" aria-pressed="false">MODE (hold)</button>
+      </div>
+      <div class="row">
+        <button class="btn" id="t-skip">+10 s, hands off</button>
+        <button class="btn" id="t-near">jump to 5 s left</button>
+        <button class="btn rs" id="t-reset">Start again</button>
+      </div>
+    </div>
+  </div>
+  <div class="steps2">
+    <div><h3>SLEEP entry (TASKS T16 step 1)</h3>
+      <ol class="steps" id="st-entry"></ol></div>
+    <div><h3>After the wake: reset and boot</h3>
+      <ol class="steps" id="st-boot"></ol></div>
+  </div>
+  <div class="logbox" id="tlog" aria-live="off"></div>
+  <p class="note">Log lines are shaped like the Done-when lines; your exact text may differ. The page's clock is pretend time: the boot length on your board is something you can see in your own log.</p>
+  <h3>The IDF calls (checked in v6.1.1)</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Call</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td><code>esp_sleep_enable_ext1_wakeup_io(0x30, ESP_EXT1_WAKEUP_ANY_LOW)</code></td><td>Arm EXT1 on GPIO4 (<code>0x10</code>) and GPIO5 (<code>0x20</code>). On the S3 the modes are <code>ANY_LOW</code> and <code>ANY_HIGH</code>. A pin that is not an RTC GPIO gives <code>ESP_ERR_INVALID_ARG</code>.</td></tr>
+      <tr><td><code>esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON)</code></td><td>Keep the <code>RTC_PERIPH</code> power domain on in sleep. esp_sleep.h describes it as "RTC IO, sensors and ULP co-processor".</td></tr>
+      <tr><td><code>rtc_gpio_pullup_en(GPIO_NUM_4)</code></td><td>Turn on the RTC IO pull-up of that pin (the RTC one, not the normal GPIO pull-up).</td></tr>
+      <tr><td><code>esp_deep_sleep_start()</code></td><td>Sleep now. It never returns (<code>noreturn</code>): the wake is a reset.</td></tr>
+      <tr><td><code>esp_reset_reason()</code></td><td>After the wake: <code>ESP_RST_DEEPSLEEP</code> = 8.</td></tr>
+      <tr><td><code>esp_sleep_get_wakeup_causes()</code></td><td>A bit mask. Test <code>causes &amp; BIT(ESP_SLEEP_WAKEUP_EXT1)</code>.</td></tr>
+      <tr><td><code>esp_sleep_get_ext1_wakeup_status()</code></td><td>Which pins woke the chip, <code>BIT(n)</code> for GPIOn: <code>0x10</code> = ACK, <code>0x20</code> = MODE. 0 if another source woke it.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <h2>2. The black box across a sleep</h2>
+  <p>The 64 slots live in RTC slow memory. Go to sleep, wake up, and watch which slots fill, what the header says, and what the dump prints. Then choose "power loss" or "RST button" as the way back and compare.</p>
+  <div class="ringgrid">
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <div class="ringfig fig" id="ringfig"><svg id="ring" role="img" aria-label="Ring of 64 black-box slots with the header in the middle"></svg></div>
+      <div class="legend" id="ringleg"></div>
+      <p class="note" id="ring-pick">Tap a slot to see its record.</p>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:12px">
+      <div class="statusbar">
+        <div class="stat"><span>device</span><b id="r-st">awake</b></div>
+        <div class="stat"><span>boot</span><b id="r-boot">1</b></div>
+        <div class="stat"><span>sleep_cycles</span><b id="r-cyc">0</b></div>
+        <div class="stat"><span>CRC-16</span><b id="r-crc">–</b></div>
+      </div>
+      <div class="row">
+        <button class="btn ev" id="r-ack">Press ACK</button>
+        <button class="btn ev" id="r-ten">10 × ACK</button>
+        <button class="btn" id="r-sleep">60 s idle → sleep</button>
+      </div>
+      <div class="radios" role="radiogroup" aria-label="How the device comes back">
+        <b style="font-size:.92rem">How it comes back</b>
+        <label><input type="radio" name="how" value="ack" checked> ACK button (GPIO4)</label>
+        <label><input type="radio" name="how" value="mode"> MODE button (GPIO5)</label>
+        <label><input type="radio" name="how" value="power"> power loss instead of a button (USB out, back in)</label>
+        <label><input type="radio" name="how" value="rst"> RST button (your T13 finding)</label>
+      </div>
+      <div class="row"><button class="btn bad" id="r-wake" disabled>Come back</button><button class="btn rs" id="r-reset">Start again</button></div>
+      <p class="note" id="r-open">blackbox_open: –</p>
+    </div>
+  </div>
+  <h3>The dump (MODE double press), oldest first</h3>
+  <div class="logbox dump" id="r-dump"></div>
+  <p class="note">The format is your <code>dump_line()</code>: <code>#i boot=b t=ms TYPE arg aux (words)</code>. The <code>t</code> values come from this page's pretend clock, not from your board. The CRC is computed over the same 528 bytes as <code>blackbox_crc16()</code> (CRC-16/CCITT-FALSE).</p>
+</section>
+
+<section>
+  <h2>3. Level or edge?</h2>
+  <p>The wake source can look at the <b>level</b> of a pin ("is it low now?") or, in this thought experiment, at an <b>edge</b> ("did it just go from high to low?"). Hold MODE for 2 s to start a sleep. Try both wake types, and try it with and without step 4 of the entry. Keep the button down through the sleep entry and see what each one does.</p>
+  <div class="row">
+    <span role="radiogroup" aria-label="Wake type" class="row">
+      <label><input type="radio" name="wk" value="level" checked> level: <code>ANY_LOW</code></label>
+      <label><input type="radio" name="wk" value="edge"> edge: high → low (pretend)</label>
+    </span>
+    <label><input type="checkbox" id="le-wait" checked> step 4: wait until both buttons are up</label>
+  </div>
+  <div class="row">
+    <button class="btn hold ev" id="le-mode" aria-pressed="false">MODE (hold)</button>
+    <button class="btn rs" id="le-reset">Start again</button>
+  </div>
+  <div class="fig trace" id="le-fig"><svg id="le-svg" role="img" aria-label="Trace of the last 12 seconds: MODE pin level and the chip phase"></svg></div>
+  <div class="legend">
+    <span><i class="sw" style="background:var(--ok-soft);border:1px solid var(--ok)"></i>awake</span>
+    <span><i class="sw" style="background:var(--hot-soft);border:1px solid var(--hot)"></i>SLEEP entry</span>
+    <span><i class="sw" style="background:var(--sleep);border:1px solid var(--accent)"></i>deep sleep</span>
+    <span><i class="sw" style="background:var(--bus-soft);border:1px solid var(--bus)"></i>reset + boot</span>
+    <span><i class="sw" style="background:var(--alarm)"></i>wake</span>
+  </div>
+  <div class="statusbar">
+    <div class="stat"><span>phase</span><b id="le-ph">awake</b></div>
+    <div class="stat"><span>sleep_cycles</span><b id="le-cyc">0</b></div>
+    <div class="stat"><span>last deep sleep</span><b id="le-last">–</b></div>
+    <div class="stat"><span>wakes</span><b id="le-wakes">0</b></div>
+  </div>
+  <div class="logbox" id="le-log" style="height:9em" aria-live="off"></div>
+</section>
+
+<section>
+  <h2>4. The pins while the chip sleeps</h2>
+  <p>The chip is in deep sleep in this picture. The buttons connect the pin to GND. Turn the RTC pull-up off and on, press a button, and watch the pin level that EXT1 sees.</p>
+  <div class="row">
+    <label><input type="checkbox" id="pu-on" checked> RTC pull-up kept on in deep sleep</label>
+    <label><input type="checkbox" id="pu-ext"> external 10 kΩ fitted (BOM fallback)</label>
+  </div>
+  <div class="circs">
+    <div class="circ" id="c-ack"></div>
+    <div class="circ" id="c-mode"></div>
+    <div class="circ" id="c-led"></div>
+  </div>
+  <div class="tgt">
+    <b>Targets from the Verified result</b> (measure with the meter against GND while the board sleeps): GPIO4 = GPIO5 = 3.3 ± 0.1 V; GPIO11–14 = 0.0 ± 0.1 V. Your readings go into docs/log.md.
+  </div>
+  <p class="note">The internal pull-up is about 45 kΩ (docs/pins.md). esp_sleep.h: "Internal pullups and pulldowns don't work when RTC peripherals are shut down. In this case, external resistors need to be added."</p>
+</section>
+
+<section class="predict">
+  <h2>Predict first</h2>
+  <p>Start from a fresh log (right after a flash). Do the bench run of step 4: three ACK wakes, then a MODE hold and one more wake. Then double-press MODE. How many <code>RESET</code> entries will the dump show, with which codes? What will the header line say for <code>boot=</code> and <code>sleep_cycles=</code>? Write it down. Then try it in section 2, and later on the board.</p>
+</section>
+
+<section class="turn">
+  <h2>Your turn (control questions, for the end of the project)</h2>
+  <ul>
+    <li>CQ1: In section 3, set "level" and untick step 4. Hold MODE and keep holding through the sleep entry. Watch the phase band and <code>sleep_cycles</code>. Now try "edge" in the same way. Then look at the EXT1 modes in the table in section 1. What does each wake type do with a button that is down? Which one can still wake the chip when the pin is already low?</li>
+    <li>CQ2: In section 2, sleep and wake two or three times, then read the dump. Compare the <code>t</code> column and the <code>boot</code> column across a <code>RESET 8</code>. In section 1, watch <code>t_ms</code> during the trip. Where does each of them live on the chip, and what keeps the ring in order?</li>
+    <li>CQ3: Look at the chip picture while it is in deep sleep, and at the calls in the table. Which blocks still have power? Which of them have power only because of a line in your own code? Then think about what that costs.</li>
+  </ul>
+</section>
+
+</div>
+
+<script>
+{
+  "use strict";
+
+  /*MODEL-START*/
+  const LONG_MS = 2000, DBL_MS = 300, IDLE_MS = 60000;
+  const SLOW = 50; /* entry and boot steps are shown 50 times slower than the page clock runs */
+  function devSkip(d, ms) { if (d.st === "AWAKE") d.ms += ms; else if (d.st === "DEEP") d.deepMs += ms; } /* time passes, nothing happens */
+  const PIN_ACK = 0x10, PIN_MODE = 0x20;
+  const ST = { NORMAL: 0, STANDBY: 4, SLEEP: 5 };
+  const BTN = { ACK_PRESS: 1, MODE_PRESS: 2, MODE_SHORT: 3, MODE_DOUBLE: 4, MODE_LONG: 5 };
+  const ENTRY = [
+    "LOG SLEEP(cycle): log line + black-box SLEEP entry",
+    "sensors to sleep: MPU PWR_MGMT_1 SLEEP bit 6 (0x40), BMP280 sleep mode",
+    "all four LEDs off",
+    "wait until both buttons read released",
+    "sleep_cycles++ in the black-box header (CRC rewritten)",
+    "arm EXT1 on GPIO4 | GPIO5, RTC_PERIPH on, RTC pull-ups",
+    "flush the UART",
+    "esp_deep_sleep_start()"
+  ];
+  const BOOT = [
+    "chip reset: the CPU starts in the ROM again",
+    "bootloader loads the app from flash",
+    "app_main: esp_reset_reason() = 8 (DEEPSLEEP)",
+    "blackbox_open: RESTORED, boot + 1, add RESET 8",
+    "wake info: causes = EXT1, pin mask → add WAKE",
+    "button decoder starts: a button that is down is \"already held\"",
+    "FSM: WAKE → STANDBY, idle timer starts"
+  ];
+
+  function devNew(o) {
+    return {
+      o: Object.assign({ wait: true, edge: false, stepMs: 650 }, o),
+      st: "AWAKE", fsm: "STANDBY", ms: 0, rt: 0, idle0: 0, cycles: 0, boot: 1, step: -1, stepT: 0, waiting: false,
+      deepMs: 0, lastDeep: null, wakes: 0, woke: false, wakePins: 0, sens: "low", leds: true,
+      prev: { ack: false, mode: false }, deepPrev: { ack: false, mode: false },
+      b: { ack: { already: false }, mode: { already: false, hold: false, t0: 0, long: false, dbl: false, dblPress: false, rel: 0 } },
+      out: []
+    };
+  }
+  function tm(d) { return Math.round(d.ms); }
+  function say(d, text, cls) { d.out.push({ log: text, cls: cls || "" }); }
+  function bbOut(d, type, arg, aux) { d.out.push({ bb: [type, arg, aux], t: tm(d) }); }
+  function fsmTo(d, to, ev) {
+    const from = d.fsm; d.fsm = to;
+    say(d, "state " + from + "->" + to + " ev=" + ev + " t=" + tm(d), "z");
+    bbOut(d, 2, ST[to], ST[from]);
+    if (to === "STANDBY") d.idle0 = d.ms;
+  }
+  function startEntry(d) { d.st = "ENTRY"; d.step = -1; d.stepT = 1e9; d.waiting = false; }
+  function btnEv(d, name) {
+    say(d, "btn " + name + " t=" + tm(d), "b");
+    bbOut(d, 3, BTN[name], 0);
+    if (d.fsm === "STANDBY") d.idle0 = d.ms; /* every event in STANDBY restarts the idle timer */
+    if (name === "MODE_SHORT") fsmTo(d, d.fsm === "STANDBY" ? "NORMAL" : "STANDBY", "MODE_SHORT");
+    if (name === "MODE_DOUBLE") say(d, "black box dump (see section 2)", "s");
+    if (name === "MODE_LONG") { fsmTo(d, "SLEEP", "MODE_LONG"); startEntry(d); }
+  }
+  function buttons(d, inp) {
+    const a = d.b.ack, m = d.b.mode, p = d.prev;
+    if (inp.ack && !p.ack && !a.already) btnEv(d, "ACK_PRESS");
+    if (!inp.ack && p.ack) a.already = false;
+    if (inp.mode && !p.mode && !m.already) {
+      btnEv(d, "MODE_PRESS");
+      if (m.dbl && d.rt - m.rel <= DBL_MS) { m.dbl = false; m.dblPress = true; btnEv(d, "MODE_DOUBLE"); }
+      else { m.hold = true; m.t0 = d.rt; m.long = false; }
+    }
+    if (m.hold && inp.mode && !m.long && !inp.ack && d.rt - m.t0 >= LONG_MS) { m.long = true; m.hold = false; btnEv(d, "MODE_LONG"); return; }
+    if (!inp.mode && p.mode) {
+      if (m.already) m.already = false;
+      else if (m.dblPress) m.dblPress = false;
+      else if (m.hold && !m.long) { m.dbl = true; m.rel = d.rt; }
+      m.hold = false;
+    }
+    if (m.dbl && !inp.mode && d.rt - m.rel > DBL_MS) { m.dbl = false; btnEv(d, "MODE_SHORT"); }
+  }
+  function entryAction(d, i, inp) {
+    if (i === 0) { say(d, "SLEEP cycle=" + (d.cycles + 1) + " t=" + tm(d), "e"); bbOut(d, 6, 0, d.cycles + 1); }
+    if (i === 1) { d.sens = "sleep"; say(d, "mpu6050: SLEEP bit set; bmp280: sleep mode", "s"); }
+    if (i === 2) { d.leds = false; say(d, "LEDs off", "s"); }
+    if (i === 3) { if (!d.o.wait) say(d, "(step 4 skipped)", "w"); else if (inp.ack || inp.mode) say(d, "waiting for both buttons up...", "w"); }
+    if (i === 4) { d.cycles++; say(d, "sleep_cycles=" + d.cycles + " (header, CRC)", "s"); }
+    if (i === 5) say(d, "EXT1 armed: mask 0x30, " + (d.o.edge ? "falling edge (pretend)" : "ANY_LOW"), "s");
+    if (i === 6) say(d, "UART flushed", "s");
+    if (i === 7) say(d, "esp_deep_sleep_start()", "z");
+  }
+  function bootAction(d, i, inp) {
+    const hx = "0x" + d.wakePins.toString(16);
+    if (i === 0) say(d, "--- chip reset ---", "e");
+    if (i === 2) say(d, "reset_reason=8 (DEEPSLEEP)", "s");
+    if (i === 3) { say(d, "blackbox: RESTORED boot=" + d.boot, "s"); bbOut(d, 1, 8, 0); }
+    if (i === 4) { say(d, "boot: reset_reason=8 (DEEPSLEEP) wake=EXT1 pins=" + hx + " cycles=" + d.cycles, "b"); bbOut(d, 7, d.wakePins, d.cycles); }
+    if (i === 5) {
+      d.b.ack.already = inp.ack; d.b.mode.already = inp.mode;
+      d.b.mode.hold = false; d.b.mode.dbl = false; d.b.mode.dblPress = false;
+      const held = [inp.ack ? "ACK" : "", inp.mode ? "MODE" : ""].filter(Boolean).join(" + ");
+      say(d, held ? "buttons: " + held + " down at start: already held, no event until release" : "buttons: both up at start", held ? "w" : "s");
+    }
+    if (i === 6) { d.fsm = "SLEEP"; fsmTo(d, "STANDBY", "WAKE"); d.sens = "low"; d.leds = true; d.woke = true; }
+  }
+  function lowMask(inp) { return (inp.ack ? PIN_ACK : 0) | (inp.mode ? PIN_MODE : 0); }
+  function devStep(d, dt, inp) {
+    d.rt += dt;
+    if (d.st === "AWAKE") {
+      d.ms += dt;
+      buttons(d, inp);
+      if (d.st === "AWAKE" && d.fsm === "STANDBY" && d.ms - d.idle0 >= IDLE_MS) { fsmTo(d, "SLEEP", "IDLE_TIMEOUT"); startEntry(d); }
+    } else if (d.st === "ENTRY") {
+      d.ms += dt / SLOW; d.stepT += dt;
+      const blocked = d.step === 3 && d.o.wait && (inp.ack || inp.mode);
+      d.waiting = blocked;
+      if (!blocked && d.stepT >= d.o.stepMs) {
+        if (d.step === ENTRY.length - 1) { d.st = "DEEP"; d.deepMs = 0; d.deepPrev = { ack: inp.ack, mode: inp.mode }; d.step = -1; }
+        else { d.step++; d.stepT = 0; entryAction(d, d.step, inp); }
+      }
+    } else if (d.st === "DEEP") {
+      d.deepMs += dt;
+      const now = lowMask(inp), before = lowMask(d.deepPrev);
+      const pins = d.o.edge ? (now & ~before) : now;
+      d.deepPrev = { ack: inp.ack, mode: inp.mode };
+      if (pins) { d.lastDeep = d.deepMs; d.wakes++; d.wakePins = pins; d.st = "BOOT"; d.ms = 0; d.boot++; d.step = -1; d.stepT = 1e9; }
+    } else if (d.st === "BOOT") {
+      d.ms += dt / SLOW; d.stepT += dt;
+      if (d.stepT >= d.o.stepMs) {
+        if (d.step === BOOT.length - 1) { d.st = "AWAKE"; d.step = -1; }
+        else { d.step++; d.stepT = 0; bootAction(d, d.step, inp); }
+      }
+    }
+    d.prev = { ack: inp.ack, mode: inp.mode };
+  }
+
+  /* black box store, same layout as blackbox_store_t (little-endian, 528 bytes under the CRC) */
+  const CAP = 64, MAGIC = 0x424C4B31;
+  function bbNew() { const s = { magic: MAGIC, boot: 1, sleep: 0, head: 0, count: 0, rec: [] }; for (let i = 0; i < CAP; i++) s.rec.push({ t: 0, type: 0, arg: 0, aux: 0 }); return s; }
+  function bbAdd(s, type, arg, aux, t) { s.rec[s.head] = { t: t >>> 0, type: type, arg: arg & 255, aux: aux & 65535 }; s.head = (s.head + 1) % CAP; if (s.count < CAP) s.count++; }
+  function bbBytes(s) {
+    const b = new Uint8Array(16 + CAP * 8); const v = new DataView(b.buffer);
+    v.setUint32(0, s.magic, true); v.setUint32(4, s.boot, true); v.setUint32(8, s.sleep, true);
+    v.setUint16(12, s.head, true); v.setUint16(14, s.count, true);
+    s.rec.forEach((r, i) => { const o = 16 + i * 8; v.setUint32(o, r.t, true); v.setUint8(o + 4, r.type); v.setUint8(o + 5, r.arg); v.setUint16(o + 6, r.aux, true); });
+    return b;
+  }
+  function crc16(bytes) {
+    let c = 0xFFFF;
+    for (let i = 0; i < bytes.length; i++) { c ^= bytes[i] << 8; for (let k = 0; k < 8; k++) c = (c & 0x8000) ? ((c << 1) ^ 0x1021) & 0xFFFF : (c << 1) & 0xFFFF; }
+    return c;
+  }
+  function slotOf(s, i) { return (s.head + CAP - s.count + i) % CAP; }
+  function bbDump(s) {
+    let resets = 0;
+    for (let i = 0; i < s.count; i++) if (s.rec[slotOf(s, i)].type === 1) resets++;
+    let boot = resets <= s.boot ? s.boot - resets : 0; const out = [];
+    for (let i = 0; i < s.count; i++) { const r = s.rec[slotOf(s, i)]; if (r.type === 1) boot++; out.push({ i: i, slot: slotOf(s, i), boot: boot, r: r }); }
+    return out;
+  }
+  /*MODEL-END*/
+
+  const $ = id => document.getElementById(id);
+  const esc = x => String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  function logTo(box, items, max) {
+    items.forEach(it => { if (!it.log) return; const el = document.createElement("div"); el.className = it.cls; el.textContent = it.log; box.appendChild(el); });
+    while (box.childNodes.length > max) box.removeChild(box.firstChild);
+    box.scrollTop = box.scrollHeight;
+  }
+
+  /* hold-able buttons: mouse, touch, keyboard */
+  function holdBtn(el, onChange) {
+    let down = false;
+    const set = v => { if (v === down) return; down = v; el.classList.toggle("down", v); el.setAttribute("aria-pressed", String(v)); onChange(v); };
+    el.addEventListener("pointerdown", ev => { ev.preventDefault(); try { el.setPointerCapture(ev.pointerId); } catch (e) {} set(true); });
+    ["pointerup", "pointercancel", "lostpointercapture"].forEach(n => el.addEventListener(n, () => set(false)));
+    el.addEventListener("keydown", ev => { if ((ev.key === " " || ev.key === "Enter") && !ev.repeat) { ev.preventDefault(); set(true); } });
+    el.addEventListener("keyup", ev => { if (ev.key === " " || ev.key === "Enter") { ev.preventDefault(); set(false); } });
+    el.addEventListener("blur", () => set(false));
+    el.addEventListener("contextmenu", ev => ev.preventDefault());
+  }
+
+  /* ---------- section 1: the trip ---------- */
+  const inp1 = { ack: false, mode: false };
+  let d1 = devNew({ stepMs: 650 });
+  $("st-entry").innerHTML = ENTRY.map(t => "<li>" + esc(t) + "</li>").join("");
+  $("st-boot").innerHTML = BOOT.map(t => "<li>" + esc(t) + "</li>").join("");
+  const entryLis = Array.from($("st-entry").children), bootLis = Array.from($("st-boot").children);
+  holdBtn($("h-ack"), v => { inp1.ack = v; });
+  holdBtn($("h-mode"), v => { inp1.mode = v; });
+  $("t-skip").onclick = () => devSkip(d1, 10000);
+  $("t-near").onclick = () => { if (d1.st === "AWAKE" && d1.fsm === "STANDBY") d1.ms = Math.max(d1.ms, d1.idle0 + IDLE_MS - 5000); };
+  function reset1() { d1 = devNew({ stepMs: 650 }); $("tlog").innerHTML = ""; logTo($("tlog"), [{ log: "standby: idle timer started (t=0)", cls: "s" }], 200); }
+  $("t-reset").onclick = reset1;
+  function draw1() {
+    const d = d1;
+    logTo($("tlog"), d.out, 200); d.out = [];
+    const ph = d.st === "AWAKE" ? (d.woke ? "BACK" : "STANDBY") : d.st;
+    Array.from($("rail").children).forEach(li => { li.classList.toggle("on", li.dataset.p === ph); li.classList.toggle("deep", li.dataset.p === "DEEP"); });
+    const deep = d.st === "DEEP";
+    $("pkg").classList.toggle("deep", deep);
+    $("pwr-dig").textContent = deep ? "OFF" : "ON";
+    $("pkg-st").textContent = deep ? "deep sleep" : d.st === "BOOT" ? "booting" : d.st === "ENTRY" ? "going to sleep" : "awake";
+    $("lv-ack").textContent = inp1.ack ? "L" : "H"; $("lv-ack").classList.toggle("lo", inp1.ack);
+    $("lv-mode").textContent = inp1.mode ? "L" : "H"; $("lv-mode").classList.toggle("lo", inp1.mode);
+    const greenOn = d.leds && d.st === "AWAKE" && (Math.floor(d.rt / 1000) % 2 === 0);
+    $("led-g").classList.toggle("lit", greenOn);
+    $("s-mpu").textContent = d.sens === "sleep" ? "sleep" : "cycle 20 Hz";
+    $("s-bmp").textContent = d.sens === "sleep" ? "sleep" : "forced";
+    $("t-fsm").textContent = d.fsm;
+    $("t-ms").textContent = deep ? "– (chip off)" : String(tm(d));
+    $("t-cyc").textContent = String(d.cycles);
+    $("t-deep").textContent = deep ? (d.deepMs / 1000).toFixed(1) + " s" : d.lastDeep === null ? "–" : (d.lastDeep / 1000).toFixed(1) + " s (last)";
+    let left = null;
+    if (d.st === "AWAKE" && d.fsm === "STANDBY") left = Math.max(0, IDLE_MS - (d.ms - d.idle0));
+    $("idle-lab").textContent = d.st === "AWAKE" && d.fsm === "NORMAL" ? "Idle timer: off in NORMAL (press MODE for STANDBY)" : "Idle timer: SLEEP in";
+    $("idle-v").textContent = left === null ? (d.st === "AWAKE" ? "off" : "–") : (left / 1000).toFixed(1) + " s";
+    $("idle-bar").style.width = (left === null ? 0 : left / IDLE_MS * 100) + "%";
+    entryLis.forEach((li, i) => { li.className = d.st === "ENTRY" ? (i === d.step ? (d.waiting ? "wait" : "now") : i < d.step ? "did" : "") : (d.st === "DEEP" || d.st === "BOOT") ? "did" : ""; });
+    bootLis.forEach((li, i) => { li.className = d.st === "BOOT" ? (i === d.step ? "now" : i < d.step ? "did" : "") : (d.st === "AWAKE" && d.woke) ? "did" : ""; });
+  }
+
+  /* ---------- section 2: black box ring ---------- */
+  const TYPE = { 1: "RESET", 2: "STATE", 3: "BUTTON", 6: "SLEEP", 7: "WAKE" };
+  const TCOL = { 1: "var(--alarm)", 2: "var(--accent)", 3: "var(--ok)", 6: "var(--bus)", 7: "var(--hot)" };
+  const SNAME = { 0: "NORMAL", 4: "STANDBY", 5: "SLEEP" };
+  const BNAME = { 1: "ACK_PRESS", 2: "MODE_PRESS", 3: "MODE_SHORT", 4: "MODE_DOUBLE", 5: "MODE_LONG" };
+  const RNAME = { 1: "POWERON", 8: "DEEPSLEEP" };
+  $("ringleg").innerHTML = [1, 2, 3, 6, 7].map(k => '<span><i class="sw" style="background:' + TCOL[k] + '"></i>' + TYPE[k] + "</span>").join("") + '<span><i class="sw" style="border:1px dashed var(--muted)"></i>empty</span>';
+  let seed = 12345; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  let bb, bbSt, bbT, bbFsm, picked = -1, openMsg;
+  function detail(r) {
+    if (r.type === 1) return RNAME[r.arg] || "?";
+    if (r.type === 2) return SNAME[r.arg] || "?";
+    if (r.type === 3) return BNAME[r.arg] || "?";
+    if (r.type === 7) return "pins=0x" + r.arg.toString(16);
+    if (r.type === 6) return "cycle=" + r.aux;
+    return "";
+  }
+  function bootFresh(code) {
+    bb = bbNew(); bbT = 40 + Math.round(rnd() * 20);
+    bbAdd(bb, 1, code, 0, bbT);
+    bbT += 2; bbAdd(bb, 2, ST.NORMAL, ST.SLEEP, bbT);
+    bbFsm = "NORMAL";
+  }
+  function reset2() {
+    seed = 12345; picked = -1; bbSt = "awake";
+    bootFresh(1);
+    bbT += 3000 + Math.round(rnd() * 4000); bbAdd(bb, 3, BTN.MODE_PRESS, 0, bbT);
+    bbT += 300; bbAdd(bb, 3, BTN.MODE_SHORT, 0, bbT);
+    bbAdd(bb, 2, ST.STANDBY, ST.NORMAL, bbT); bbFsm = "STANDBY"; bbSt = "awake (STANDBY)";
+    openMsg = "blackbox_open: FRESH (magic): the first boot after a flash";
+    draw2();
+  }
+  function ack2() { bbT += 1500 + Math.round(rnd() * 8000); bbAdd(bb, 3, BTN.ACK_PRESS, 0, bbT); }
+  $("r-ack").onclick = () => { ack2(); draw2(); };
+  $("r-ten").onclick = () => { for (let k = 0; k < 10; k++) ack2(); draw2(); };
+  $("r-sleep").onclick = () => {
+    if (bbFsm === "STANDBY") { bbT += IDLE_MS; bbAdd(bb, 2, ST.SLEEP, ST.STANDBY, bbT); }
+    else { bbT += 2000; bbAdd(bb, 3, BTN.MODE_PRESS, 0, bbT); bbT += 2000; bbAdd(bb, 3, BTN.MODE_LONG, 0, bbT); bbAdd(bb, 2, ST.SLEEP, ST.NORMAL, bbT); }
+    bbAdd(bb, 6, 0, bb.sleep + 1, bbT); bb.sleep++;
+    bbSt = "deep sleep"; draw2();
+  };
+  $("r-wake").onclick = () => {
+    const how = document.querySelector('input[name="how"]:checked').value;
+    if (how === "power" || how === "rst") {
+      const old = bb.magic;
+      bootFresh(1);
+      openMsg = how === "power"
+        ? "blackbox_open: FRESH (magic): RTC memory lost its power, the magic word was 0x" + old.toString(16).toUpperCase() + " before"
+        : "blackbox_open: FRESH (magic): EN low lost RTC RAM (T13 bench: magic ≈ 0xEEFD4CFE)";
+    } else {
+      const pins = how === "ack" ? PIN_ACK : PIN_MODE;
+      bb.boot++; bbT = 40 + Math.round(rnd() * 20);
+      bbAdd(bb, 1, 8, 0, bbT); bbT += 1; bbAdd(bb, 7, pins, bb.sleep, bbT);
+      bbT += 1; bbAdd(bb, 2, ST.STANDBY, ST.SLEEP, bbT); bbFsm = "STANDBY";
+      openMsg = "blackbox_open: RESTORED (magic, CRC and indices OK), boot=" + bb.boot;
+    }
+    bbSt = how === "power" || how === "rst" ? "awake (NORMAL)" : "awake (STANDBY)";
+    draw2();
+  };
+  $("r-reset").onclick = reset2;
+  function draw2() {
+    const asleep = bbSt === "deep sleep";
+    $("r-st").textContent = bbSt; $("r-boot").textContent = String(bb.boot); $("r-cyc").textContent = String(bb.sleep);
+    $("r-crc").textContent = "0x" + crc16(bbBytes(bb)).toString(16).toUpperCase().padStart(4, "0");
+    $("r-sleep").textContent = bbFsm === "STANDBY" ? "60 s idle → sleep" : "MODE hold → sleep";
+    $("r-ack").disabled = asleep; $("r-ten").disabled = asleep; $("r-sleep").disabled = asleep; $("r-wake").disabled = !asleep;
+    $("r-open").textContent = openMsg;
+    const rows = bbDump(bb);
+    const lines = ["black box: " + bb.count + " entries, boot=" + bb.boot + ", sleep_cycles=" + bb.sleep + ", oldest first"]
+      .concat(rows.map(x => "#" + x.i + " boot=" + x.boot + " t=" + x.r.t + " " + (TYPE[x.r.type] || "?") + " " + x.r.arg + " " + x.r.aux + " (" + detail(x.r) + ")"));
+    const box = $("r-dump"); box.innerHTML = "";
+    lines.forEach((l, i) => { const el = document.createElement("div"); el.textContent = l; if (i === 0) el.className = "s"; else if (/ RESET /.test(l)) el.className = "e"; box.appendChild(el); });
+    box.scrollTop = box.scrollHeight;
+    drawRing();
+  }
+  function drawRing() {
+    const svg = $("ring"), W = svg.clientWidth || 360, H = W, cx = W / 2, cy = H / 2;
+    const R1 = W / 2 - 22, R0 = R1 - Math.max(22, W * 0.09);
+    const rows = bbDump(bb), bySlot = {};
+    rows.forEach(x => { bySlot[x.slot] = x; });
+    let h = "";
+    for (let k = 0; k < CAP; k++) {
+      const a0 = (k / CAP) * 2 * Math.PI - Math.PI / 2 + 0.006, a1 = ((k + 1) / CAP) * 2 * Math.PI - Math.PI / 2 - 0.006;
+      const p = (r, a) => (cx + r * Math.cos(a)).toFixed(1) + " " + (cy + r * Math.sin(a)).toFixed(1);
+      const x = bySlot[k];
+      const fill = x ? TCOL[x.r.type] || "var(--muted)" : "none";
+      h += '<path data-k="' + k + '" d="M' + p(R0, a0) + " L" + p(R1, a0) + " A" + R1 + " " + R1 + " 0 0 1 " + p(R1, a1) + " L" + p(R0, a1) + " A" + R0 + " " + R0 + " 0 0 0 " + p(R0, a0) + 'Z" fill="' + fill + '" stroke="' + (x ? "var(--panel)" : "var(--muted)") + '" stroke-width="' + (x ? 1 : 0.8) + '"' + (x ? "" : ' stroke-dasharray="2 2"') + ' style="cursor:pointer' + (k === picked ? ';stroke:var(--fg);stroke-width:2.5' : "") + '"></path>';
+    }
+    [0, 16, 32, 48].forEach(k => {
+      const a = (k / CAP) * 2 * Math.PI - Math.PI / 2, r = R1 + 12;
+      h += '<text class="mut" x="' + (cx + r * Math.cos(a)).toFixed(1) + '" y="' + (cy + r * Math.sin(a) + 4).toFixed(1) + '" text-anchor="middle">' + k + "</text>";
+    });
+    const ah = (bb.head / CAP) * 2 * Math.PI - Math.PI / 2, ri = R0 - 4;
+    h += '<line x1="' + (cx + (ri - 18) * Math.cos(ah)).toFixed(1) + '" y1="' + (cy + (ri - 18) * Math.sin(ah)).toFixed(1) + '" x2="' + (cx + ri * Math.cos(ah)).toFixed(1) + '" y2="' + (cy + ri * Math.sin(ah)).toFixed(1) + '" stroke="var(--hot)" stroke-width="3"></line>';
+    const lines = ["magic 0x" + bb.magic.toString(16).toUpperCase(), "boot " + bb.boot, "sleep_cycles " + bb.sleep, "head " + bb.head + " · count " + bb.count];
+    lines.forEach((l, i) => { h += '<text x="' + cx + '" y="' + (cy - 26 + i * 18) + '" text-anchor="middle"' + (i === 2 ? ' style="font-weight:700;fill:var(--bus)"' : "") + ">" + esc(l) + "</text>"; });
+    h += '<text class="mut" x="' + cx + '" y="' + (cy + 52) + '" text-anchor="middle">header (in the CRC)</text>';
+    svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+    svg.innerHTML = h;
+  }
+  $("ring").addEventListener("click", ev => {
+    const k = ev.target.getAttribute && ev.target.getAttribute("data-k");
+    if (k === null || k === undefined) return;
+    picked = +k;
+    const x = bbDump(bb).find(r => r.slot === picked);
+    $("ring-pick").textContent = x ? "slot " + picked + ": #" + x.i + " boot=" + x.boot + " t=" + x.r.t + " " + TYPE[x.r.type] + " " + x.r.arg + " " + x.r.aux + " (" + detail(x.r) + ")" : "slot " + picked + ": empty";
+    drawRing();
+  });
+  const roRing = new ResizeObserver(() => drawRing());
+
+  /* ---------- section 3: level vs edge ---------- */
+  const inp3 = { ack: false, mode: false };
+  let d3, hist3;
+  function reset3() {
+    d3 = devNew({ stepMs: 70, wait: $("le-wait").checked, edge: document.querySelector('input[name="wk"]:checked').value === "edge" });
+    hist3 = []; $("le-log").innerHTML = "";
+  }
+  holdBtn($("le-mode"), v => { inp3.mode = v; });
+  document.querySelectorAll('input[name="wk"]').forEach(r => r.onchange = () => { d3.o.edge = document.querySelector('input[name="wk"]:checked').value === "edge"; });
+  $("le-wait").onchange = function () { d3.o.wait = this.checked; };
+  $("le-reset").onclick = reset3;
+  const WIN = 12000;
+  function draw3() {
+    const d = d3;
+    logTo($("le-log"), d.out.filter(x => x.log && !/^state .*->SLEEP|^btn MODE_PRESS/.test(x.log)), 120); d.out = [];
+    $("le-ph").textContent = { AWAKE: "awake", ENTRY: d.waiting ? "entry: waiting" : "SLEEP entry", DEEP: "deep sleep", BOOT: "reset + boot" }[d.st];
+    $("le-cyc").textContent = String(d.cycles);
+    $("le-last").textContent = d.st === "DEEP" ? (d.deepMs / 1000).toFixed(2) + " s …" : d.lastDeep === null ? "–" : (d.lastDeep / 1000).toFixed(2) + " s";
+    $("le-wakes").textContent = String(d.wakes);
+    const svg = $("le-svg"), W = $("le-fig").clientWidth || 600, H = 190;
+    const L = W < 520 ? 70 : 96, R = W - 12, now = d.rt, t0 = now - WIN, X = t => L + (t - t0) / WIN * (R - L);
+    const yHi = 34, yLo = 74, bandY = 112, bandH = 30;
+    let h = '<text class="mut" x="6" y="' + (yHi + 4) + '">MODE pin</text><text class="mut" x="6" y="' + (bandY + 20) + '">chip</text>';
+    h += '<text class="mut" x="' + (L - 6) + '" y="' + (yHi + 4) + '" text-anchor="end">H</text><text class="mut" x="' + (L - 6) + '" y="' + (yLo + 4) + '" text-anchor="end">L</text>';
+    const pts = hist3.filter(s => s.t >= t0 - 50);
+    let path = "";
+    pts.forEach((s, i) => { const x = Math.max(L, X(s.t)).toFixed(1), y = s.low ? yLo : yHi; path += i === 0 ? "M" + x + " " + y : " H" + x + " V" + y; });
+    if (pts.length) path += " H" + R.toFixed(1);
+    h += '<path d="' + path + '" fill="none" stroke="var(--accent)" stroke-width="2.5"></path>';
+    const COL = { AWAKE: ["var(--ok-soft)", "var(--ok)"], ENTRY: ["var(--hot-soft)", "var(--hot)"], DEEP: ["var(--sleep)", "var(--accent)"], BOOT: ["var(--bus-soft)", "var(--bus)"] };
+    let segStart = null, segSt = null;
+    const flush = (tEnd) => { if (segSt === null) return; const x0 = Math.max(L, X(segStart)), x1 = Math.min(R, X(tEnd)); if (x1 > x0) h += '<rect x="' + x0.toFixed(1) + '" y="' + bandY + '" width="' + (x1 - x0).toFixed(1) + '" height="' + bandH + '" fill="' + COL[segSt][0] + '" stroke="' + COL[segSt][1] + '" stroke-width="1"></rect>'; };
+    pts.forEach(s => { if (s.st !== segSt) { flush(s.t); segStart = s.t; segSt = s.st; } });
+    flush(now);
+    pts.forEach((s, i) => { if (i > 0 && pts[i - 1].st === "DEEP" && s.st === "BOOT") { const x = X(s.t); if (x >= L) h += '<path d="M' + x.toFixed(1) + " " + (bandY - 2) + " l-6 -10 h12 z" + '" fill="var(--alarm)"></path>'; } });
+    for (let s = Math.ceil(t0 / 2000) * 2000; s <= now; s += 2000) { const x = X(s); if (x >= L) h += '<line x1="' + x.toFixed(1) + '" y1="' + (bandY + bandH + 4) + '" x2="' + x.toFixed(1) + '" y2="' + (bandY + bandH + 9) + '" stroke="var(--muted)"></line>'; }
+    h += '<text class="mut" x="' + R + '" y="' + (H - 12) + '" text-anchor="end">now</text><text class="mut" x="' + L + '" y="' + (H - 12) + '">12 s ago · ticks every 2 s</text>';
+    svg.setAttribute("viewBox", "0 0 " + W + " " + H); svg.setAttribute("height", H);
+    svg.innerHTML = h;
+  }
+
+  /* ---------- section 4: pins in deep sleep ---------- */
+  const p4 = { ack: false, mode: false };
+  function circBtn(id, gpio, name) {
+    const host = $(id);
+    host.innerHTML = '<b>GPIO' + gpio + ' (' + name + ')</b>' +
+      '<svg viewBox="0 0 240 250" role="img" aria-label="GPIO' + gpio + ' pull-up and button circuit">' +
+      '<line class="w" x1="20" y1="20" x2="225" y2="20"></line><text x="20" y="13">3V3</text>' +
+      '<rect class="chipb" x="8" y="36" width="122" height="150" rx="6"></rect><text class="mut" x="14" y="180">ESP32-S3</text>' +
+      '<g id="' + id + '-pu"><line class="w" x1="60" y1="20" x2="60" y2="44"></line>' +
+      '<line class="w" id="' + id + '-sw" x1="60" y1="44" x2="72" y2="64"></line><line class="w" x1="60" y1="66" x2="60" y2="74"></line>' +
+      '<path class="w" d="M60 74 l8 5 l-16 8 l16 8 l-16 8 l16 8 l-8 5 V140"></path>' +
+      '<text x="74" y="98">45 kΩ</text><text class="mut" x="74" y="58">RTC</text></g>' +
+      '<line class="w" x1="60" y1="140" x2="130" y2="140"></line>' +
+      '<rect x="124" y="133" width="12" height="14" fill="var(--fg)"></rect>' +
+      '<line class="w" x1="136" y1="140" x2="205" y2="140"></line>' +
+      '<g id="' + id + '-ext"><line class="w" x1="205" y1="20" x2="205" y2="50"></line>' +
+      '<path class="w" d="M205 50 l8 5 l-16 8 l16 8 l-16 8 l16 8 l-8 5 V140"></path><text x="170" y="118">10 kΩ</text></g>' +
+      '<circle cx="160" cy="140" r="4" fill="var(--fg)"></circle>' +
+      '<line class="w" x1="160" y1="140" x2="160" y2="180"></line>' +
+      '<line class="w" id="' + id + '-btn" x1="160" y1="180" x2="176" y2="200"></line>' +
+      '<line class="w" x1="160" y1="204" x2="160" y2="222"></line>' +
+      '<line class="w" x1="146" y1="222" x2="174" y2="222"></line><line class="w" x1="151" y1="228" x2="169" y2="228"></line><line class="w" x1="156" y1="234" x2="164" y2="234"></line>' +
+      '<text x="180" y="196">button</text><text class="mut" x="178" y="236">GND</text>' +
+      '<text x="140" y="160">pin</text></svg>' +
+      '<div class="meter"><span id="' + id + '-txt"></span><div class="vbar" id="' + id + '-bar"><i></i></div><span class="note" id="' + id + '-ext1"></span></div>' +
+      '<button class="btn hold ev" id="' + id + '-hb" aria-pressed="false">press ' + name + ' (hold)</button>';
+    holdBtn($(id + "-hb"), v => { p4[name.toLowerCase()] = v; draw4(); });
+  }
+  circBtn("c-ack", 4, "ACK"); circBtn("c-mode", 5, "MODE");
+  $("c-led").innerHTML = '<b>GPIO11–14 (LEDs) ×4</b>' +
+    '<svg viewBox="0 0 240 250" role="img" aria-label="LED circuit: pin, 100 ohm, LED, GND">' +
+    '<rect class="chipb" x="8" y="36" width="90" height="80" rx="6"></rect><text class="mut" x="14" y="110">ESP32-S3</text>' +
+    '<rect x="92" y="63" width="12" height="14" fill="var(--fg)"></rect><text x="20" y="62">GPIO11</text>' +
+    '<line class="w" x1="104" y1="70" x2="160" y2="70"></line>' +
+    '<path class="w" d="M160 70 V84 l8 5 l-16 8 l16 8 l-16 8 l16 8 l-8 5 V140"></path><text x="174" y="112">100 Ω</text>' +
+    '<path d="M148 150 h24 l-12 20 z" fill="var(--led-off)" stroke="var(--fg)" stroke-width="2"></path><line class="w" x1="148" y1="170" x2="172" y2="170"></line>' +
+    '<line class="w" x1="160" y1="140" x2="160" y2="150"></line><text x="180" y="166">LED off</text>' +
+    '<line class="w" x1="160" y1="170" x2="160" y2="222"></line>' +
+    '<line class="w" x1="146" y1="222" x2="174" y2="222"></line><line class="w" x1="151" y1="228" x2="169" y2="228"></line><line class="w" x1="156" y1="234" x2="164" y2="234"></line>' +
+    '<text class="mut" x="178" y="236">GND</text></svg>' +
+    '<div class="meter"><span>LEDs were switched off in entry step 3.</span><span class="note">Measure each of GPIO11, 12, 13, 14 against GND.</span></div>';
+  $("pu-on").onchange = draw4; $("pu-ext").onchange = draw4;
+  function draw4() {
+    const pu = $("pu-on").checked, ext = $("pu-ext").checked;
+    ["c-ack", "c-mode"].forEach(id => {
+      const pressed = id === "c-ack" ? p4.ack : p4.mode;
+      $(id + "-sw").setAttribute("x2", pu ? "60" : "72"); $(id + "-sw").setAttribute("y2", pu ? "66" : "54");
+      $(id + "-pu").querySelectorAll(".w").forEach(e => e.classList.toggle("dim", !pu));
+      $(id + "-ext").querySelectorAll(".w").forEach(e => e.classList.toggle("dim", !ext));
+      $(id + "-btn").setAttribute("x2", pressed ? "160" : "176"); $(id + "-btn").setAttribute("y2", pressed ? "204" : "200");
+      const bar = $(id + "-bar"), fill = bar.firstChild;
+      let txt, ext1;
+      if (pressed) { txt = "LOW: the button connects the pin to GND"; fill.style.width = "0%"; bar.classList.remove("float"); ext1 = "EXT1 (ANY_LOW) sees LOW: the chip wakes."; }
+      else if (pu || ext) { txt = "HIGH: pulled up to 3V3" + (pu && ext ? " (both pull-ups)" : ext ? " (external only)" : ""); fill.style.width = "100%"; bar.classList.remove("float"); ext1 = "EXT1 sees HIGH: the chip keeps sleeping."; }
+      else { txt = "floating: nothing sets the level"; bar.classList.add("float"); ext1 = "EXT1 sees an undefined level: the chip may wake by itself, or not."; }
+      $(id + "-txt").textContent = txt; $(id + "-ext1").textContent = ext1;
+    });
+  }
+
+  /* ---------- main loop ---------- */
+  reset1(); reset2(); reset3(); draw4();
+  roRing.observe($("ringfig"));
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(100, now - last); last = now;
+    devStep(d1, dt, inp1);
+    devStep(d3, dt, inp3);
+    hist3.push({ t: d3.rt, low: inp3.mode, st: d3.st });
+    while (hist3.length > 2 && hist3[1].t < d3.rt - WIN - 200) hist3.shift();
+    draw1(); draw3();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+</script>

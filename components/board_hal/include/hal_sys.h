@@ -14,6 +14,9 @@ typedef struct {
     const char *name; /**< Short static name, never NULL ("UNKNOWN" if not recognised). */
 } hal_reset_reason_t;
 
+/* esp_reset_reason_t ESP_RST_DEEPSLEEP, so main/ can test for it without an IDF header (T16). */
+#define HAL_RESET_DEEPSLEEP 8
+
 /** Short name of an esp_reset_reason_t code ("POWERON", "SW", ...; "UNKNOWN" if not recognised).
  *  For codes read back from the black box, which stores only the number. */
 const char *hal_sys_reset_reason_name(int code);

@@ -97,6 +97,10 @@ esp_err_t mpu6050_set_cycle_mode(hal_i2c_dev_t dev, uint8_t lp_wake);
  *  error. The sampler must be ready for data-ready before this call. Task context only. */
 esp_err_t mpu6050_set_active(hal_i2c_dev_t dev);
 
+/** Deep sleep (T16, ADR-004): INT_ENABLE = 0x00, then PWR_MGMT_1 = 0x40 (SLEEP, internal clock), both
+ *  read back. Returns ESP_OK; MPU6050_ERR_READBACK; otherwise the hal_i2c error. Task context only. */
+esp_err_t mpu6050_sleep(hal_i2c_dev_t dev);
+
 /** Register dump helper: read PWR_MGMT_1, PWR_MGMT_2, CONFIG, SMPLRT_DIV, ACCEL_CONFIG, INT_PIN_CFG and
  *  INT_ENABLE into `*out`.
  *  Returns ESP_OK; ESP_ERR_INVALID_ARG for a NULL `out`; otherwise the hal_i2c error.

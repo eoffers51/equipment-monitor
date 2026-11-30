@@ -86,3 +86,5 @@ void hal_sys_restart(void)
 {
     esp_restart();
 }
+
+_Static_assert(HAL_RESET_DEEPSLEEP == ESP_RST_DEEPSLEEP, "hal_sys.h copy of the deep-sleep reset code");

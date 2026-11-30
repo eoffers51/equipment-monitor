@@ -438,6 +438,18 @@ bool sampler_resume(uint32_t timeout_ms)
     return s_resume_err == ESP_OK;
 }
 
+bool sampler_wait_ready(uint32_t timeout_ms)
+{
+    const int64_t end_us = hal_time_now_us() + ((int64_t)timeout_ms * US_PER_MS);
+    while (!s_ready) {
+        if (hal_time_now_us() >= end_us) {
+            return false;
+        }
+        vTaskDelay(pdMS_TO_TICKS(APP_SAMPLER_READY_POLL_MS));
+    }
+    return true;
+}
+
 const sampler_config_t *sampler_config(void)
 {
     return s_ready ? &s_cfg : NULL;
