@@ -39,7 +39,7 @@ Keep **Current state** short and up to date. Add new entries at the top of **His
 ### 2026-11-30 — T16 (closed)
 - Learner asked "implement for me" straight after the brief (prediction skipped). All code + flashing by Claude.
 - Bench: green "2 double flashes" in standby → IDF pin isolation in light sleep → gpio_sleep_sel_dis on LED pins (T15 green item was wrong; Claude had dropped its own correct hypothesis in T15 after one "looks ok").
-- Meter answers came in fragments ("0", "4 5 3.2"): Claude restated its reading for confirmation. Log approved; committed + pushed.
+- Meter answers came in fragments ("0", "4 5 3.2"): Claude restated its reading for confirmation. Log approved; committed + pushed 50164fe.
 
 ### 2026-11-30 — T15 (closed)
 - Recall skipped (deferred). Predictions: lat_us in standby (b) "7 + up to 100 ms" → 7.7 ms (CQ3); LEDs "green normal, blue dark" → green normal after the fix, blue dark.
