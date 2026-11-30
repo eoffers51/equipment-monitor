@@ -39,7 +39,7 @@ Keep **Current state** short and up to date. Add new entries at the top of **His
 - Recall skipped (deferred). Predictions: lat_us in standby (b) "7 + up to 100 ms" → 7.7 ms (CQ3); LEDs "green normal, blue dark" → green normal after the fix, blue dark.
 - Learner's decisions: A (control owns the bus), 2 (parked sampler feeds), 100 ms standby window (after the bench showed taps leaving standby), blue off in standby (Claude's recommendation b, user "do what you suggest"). All code and flashing by Claude on request.
 - Debugging: green dark → 0 flashes → no-sleep build still dark → pin log correct → loose LED. One test expectation of Claude's (decoder FIFO idle) was wrong; the decoder was right.
-- Log approved; committed + pushed.
+- Log approved; committed + pushed a27d630.
 
 ### 2026-11-29 — T14 (closed)
 - Recall skipped (deferred). Prediction (INT pulled, recovery reads succeed): TWDT fires, feeding on recovery reads would hide the stalled sensor → correct.
