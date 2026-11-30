@@ -266,9 +266,10 @@ static bool mpu6050_bringup(void)
         return false;
     }
     ESP_LOGI(TAG_MPU6050,
-             "pwr_mgmt_1=0x%02x config=0x%02x smplrt_div=0x%02x accel_config=0x%02x int_pin_cfg=0x%02x "
-             "int_enable=0x%02x",
-             setup.pwr_mgmt_1, setup.config, setup.smplrt_div, setup.accel_config, setup.int_pin_cfg, setup.int_enable);
+             "pwr_mgmt_1=0x%02x pwr_mgmt_2=0x%02x config=0x%02x smplrt_div=0x%02x accel_config=0x%02x "
+             "int_pin_cfg=0x%02x int_enable=0x%02x",
+             setup.pwr_mgmt_1, setup.pwr_mgmt_2, setup.config, setup.smplrt_div, setup.accel_config, setup.int_pin_cfg,
+             setup.int_enable);
     if (err != ESP_OK) {
         ESP_LOGW(TAG_MPU6050, "setup: %s, no vibration", esp_err_to_name(err));
         return false;

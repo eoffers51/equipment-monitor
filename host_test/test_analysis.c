@@ -240,10 +240,46 @@ static void test_temperature_sums_restart_each_window(void)
     TEST_ASSERT_EQUAL_INT32(0, r.temp_mean_centi);
 }
 
+/* T15: switching to 10 Hz / 500 ms keeps the gravity estimate and drops the partial window. */
+static void test_set_rate_keeps_gravity_and_starts_a_new_window(void)
+{
+    analysis_t a;
+    analysis_result_t r;
+    analysis_init(&a, RATE_HZ, WINDOW_MS);
+    for (uint32_t k = 0; k < 10U; k++) { /* a partial 1 kHz window, board tilted 45 degrees */
+        analysis_feed_accel(&a, 0, 11585, 11585);
+    }
+    analysis_set_rate(&a, 10U, 500U); /* 5 samples per window */
+    for (uint32_t k = 0; k < 4U; k++) {
+        analysis_feed_accel(&a, 0, 11585, 11585);
+        TEST_ASSERT_FALSE(analysis_window_ready(&a, &r)); /* the 10 old samples were dropped */
+    }
+    analysis_feed_accel(&a, 0, 11585, 11585);
+    TEST_ASSERT_TRUE(analysis_window_ready(&a, &r));
+    TEST_ASSERT_EQUAL_UINT32(5U, r.n_accel);
+    TEST_ASSERT_EQUAL_UINT32(0U, r.rms_mg); /* gravity kept: still no "vibration" */
+}
+
+/* Mutation guard: a plain re-init would also give 0 here (it re-seeds), so check the estimate
+ * really survives: after set_rate, a sample 0.5 g away from the old gravity must show up. */
+static void test_set_rate_does_not_reseed(void)
+{
+    analysis_t a;
+    analysis_result_t r;
+    analysis_init(&a, RATE_HZ, WINDOW_MS);
+    analysis_feed_accel(&a, 0, 0, 16384); /* seeds est = (0, 0, 1 g) */
+    analysis_set_rate(&a, 10U, 100U);     /* 1 sample per window */
+    analysis_feed_accel(&a, 0, 0, 16384 + 8192);
+    TEST_ASSERT_TRUE(analysis_window_ready(&a, &r));
+    TEST_ASSERT_UINT32_WITHIN(5U, 498U, r.rms_mg); /* (8192 - 8192/256) / 16.384 = 498 mg */
+}
+
 void run_analysis_tests(void)
 {
     UnitySetTestFile(__FILE__);
     RUN_TEST(test_window_is_ready_once_every_50_samples);
+    RUN_TEST(test_set_rate_keeps_gravity_and_starts_a_new_window);
+    RUN_TEST(test_set_rate_does_not_reseed);
     RUN_TEST(test_flat_board_reads_zero_from_the_first_window);
     RUN_TEST(test_tilted_board_reads_zero);
     RUN_TEST(test_sine_1000_lsb_gives_rms_707_within_1_percent);

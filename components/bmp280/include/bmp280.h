@@ -92,6 +92,24 @@ esp_err_t bmp280_read_calib(hal_i2c_dev_t dev, bmp280_calib_t *out);
 esp_err_t bmp280_configure(hal_i2c_dev_t dev, uint8_t osrs_t, uint8_t osrs_p, uint8_t t_sb, uint8_t filter,
                            uint8_t mode, uint8_t *out_ctrl_meas, uint8_t *out_config);
 
+/* Longest forced conversion with osrs_t = osrs_p = x1, the T05 setting (datasheet "measurement time",
+ * max: 1.25 + 2.3 x 1 + (2.3 x 1 + 0.575) ms = 6.4 ms). Wait at least this long between
+ * bmp280_set_mode(FORCED) and bmp280_read_raw_temp(). */
+#define BMP280_FORCED_X1_MAX_US 6425U
+
+/** Change only the power mode bits of ctrl_meas (T15, ADR-004) and read the register back into
+ *  `*out_ctrl_meas`. `mode`: BMP280_MODE_SLEEP, _FORCED or _NORMAL; the oversampling bits stay as
+ *  bmp280_configure() set them.
+ *  FORCED starts one conversion (at most BMP280_FORCED_X1_MAX_US), after which the chip returns to
+ *  sleep by itself and the result registers keep that value until the next conversion; read it
+ *  with bmp280_read_raw_temp(). Call FORCED again for every new value.
+ *  Returns ESP_OK; ESP_ERR_INVALID_ARG for another mode or a NULL output; ESP_ERR_INVALID_STATE
+ *  for FORCED while the chip is in NORMAL (the datasheet needs SLEEP in between; nothing written);
+ *  BMP280_ERR_READBACK if the read-back differs (for FORCED the mode bits are not compared);
+ *  otherwise the hal_i2c error. `*out_ctrl_meas` is filled whenever a read worked.
+ *  Task context only, never from an ISR. */
+esp_err_t bmp280_set_mode(hal_i2c_dev_t dev, uint8_t mode, uint8_t *out_ctrl_meas);
+
 /* Returned by bmp280_read_raw_temp() when the result registers hold 0x80000, the value they have
  * after a reset (no measurement finished yet) and while temperature is skipped (BMP280_OSRS_SKIP).
  * 0x80000 is ambiguous: at osrs_t >= x1 it is also a real reading (24.15 degC with the T05 bench

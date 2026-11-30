@@ -75,6 +75,12 @@ bool button_decoder_init(button_decoder_t *d, const button_decoder_cfg_t *cfg);
  * BTN_NONE if nothing is due. now_ms may wrap (all comparisons are unsigned differences). */
 btn_event_t button_decoder_feed(button_decoder_t *d, bool ack_down, bool mode_down, uint32_t now_ms);
 
+/* True when the decoder has nothing in progress (T15): both lines released, debounced AND quiet
+ * (no raw change for debounce_samples ticks), no MODE press waiting for its double-press window,
+ * no chord, no event still in the FIFO. Only then may the caller stop feeding it for a while (light
+ * sleep pauses the tick): with anything in progress, a pause would stretch its timing. */
+bool button_decoder_idle(const button_decoder_t *d);
+
 /* How long both buttons have been held, ms; 0 when they are not both down. */
 uint32_t button_decoder_chord_held_ms(const button_decoder_t *d);
 

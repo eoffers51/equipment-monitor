@@ -16,5 +16,9 @@ bool buttons_start(void);
 /** Decoder FIFO overflows since boot (should stay 0). */
 uint32_t buttons_fifo_overflows(void);
 
+/** T15: true when the decoder has nothing in progress (no press, no double-press window, nothing
+ *  queued). Light sleep pauses the tick, so the control task sleeps only when this is true. */
+bool buttons_idle(void);
+
 /** How long both buttons have been held right now, ms (0 if not both). Written by the ISR. */
 uint32_t buttons_chord_held_ms(void);

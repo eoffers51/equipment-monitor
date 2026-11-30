@@ -15,6 +15,7 @@
 #define MPU6050_REG_INT_ENABLE 0x38U   /* 56: which events drive the INT pin */
 #define MPU6050_REG_ACCEL_XOUT_H 0x3BU /* 59: first of 6 bytes X_H X_L Y_H Y_L Z_H Z_L */
 #define MPU6050_REG_PWR_MGMT_1 0x6BU   /* 107 */
+#define MPU6050_REG_PWR_MGMT_2 0x6CU   /* 108: LP_WAKE_CTRL[7:6], STBY_XA..STBY_ZG[5:0] (T15) */
 #define MPU6050_REG_WHO_AM_I 0x75U     /* 117; moved here from main/app_config.h (T04 bring-up) */
 
 /* WHO_AM_I holds bits 6:1 of the I2C address, without AD0, so it reads 0x68 at either address. */
@@ -28,6 +29,12 @@
  * adds up to one tick, so this is 100-101 ms. */
 #define MPU6050_RESET_WAIT_MS 100U
 
+/* PWR_MGMT_1 / PWR_MGMT_2 bits for cycle mode (T15, ADR-004). */
+#define MPU6050_PWR_CYCLE 0x20U    /* PWR_MGMT_1 bit 5: sleep, wake at LP_WAKE_CTRL, take one sample, sleep */
+#define MPU6050_PWR_TEMP_DIS 0x08U /* PWR_MGMT_1 bit 3: temperature sensor off */
+#define MPU6050_LP_WAKE_SHIFT 6U   /* PWR_MGMT_2 bits 7:6 */
+#define MPU6050_STBY_GYRO 0x07U    /* PWR_MGMT_2 bits 2:0: STBY_XG, STBY_YG, STBY_ZG (accel bits 5:3 stay 0) */
+
 /* Field layout. */
 #define MPU6050_DLPF_MASK 0x07U      /* CONFIG bits 2:0 */
 #define MPU6050_CONFIG_DEFINED 0x3FU /* CONFIG bits 7:6 are reserved, so the read-back skips them */
@@ -36,10 +43,10 @@
 #define MPU6050_ACCEL_DEFINED 0xF8U /* ACCEL_CONFIG bits 2:0 are reserved in rev 4.2 */
 
 /* INT_PIN_CFG bits (register 55). A bit left 0 picks the other option, named in the comment. */
-#define MPU6050_INT_LEVEL_LOW 0x80U    /* bit 7: 1 = active low;   0 = active high (we use 0) */
-#define MPU6050_INT_OPEN_DRAIN 0x40U   /* bit 6: 1 = open drain;   0 = push-pull (we use 0) */
-#define MPU6050_INT_LATCH_EN 0x20U     /* bit 5: 1 = stay high until cleared; 0 = a 50 us pulse */
-#define MPU6050_INT_RD_CLEAR_ANY 0x10U /* bit 4: 1 = ANY register read clears it; 0 = only INT_STATUS */
+#define MPU6050_INT_LEVEL_LOW 0x80U       /* bit 7: 1 = active low;   0 = active high (we use 0) */
+#define MPU6050_INT_OPEN_DRAIN 0x40U      /* bit 6: 1 = open drain;   0 = push-pull (we use 0) */
+#define MPU6050_INT_LATCH_EN 0x20U        /* bit 5: 1 = stay high until cleared; 0 = a 50 us pulse */
+#define MPU6050_INT_RD_CLEAR_ANY 0x10U    /* bit 4: 1 = ANY register read clears it; 0 = only INT_STATUS */
 #define MPU6050_INT_PIN_CFG_DEFINED 0xFEU /* bit 0 is reserved in rev 4.2 */
 
 /* INT_ENABLE bits (register 56). Only DATA_RDY_EN is set; FIFO_OFLOW_EN (bit 4) and
@@ -155,11 +162,68 @@ esp_err_t mpu6050_int_config(hal_i2c_dev_t dev)
 
     /* Pin behaviour first, then the event: enabling DATA_RDY first would briefly give the
      * power-on pin mode (50 us pulses) before the latch is set. */
-    esp_err_t err =
-        write_checked(dev, (uint8_t)MPU6050_REG_INT_PIN_CFG, pin_cfg, (uint8_t)MPU6050_INT_PIN_CFG_DEFINED);
+    esp_err_t err = write_checked(dev, (uint8_t)MPU6050_REG_INT_PIN_CFG, pin_cfg, (uint8_t)MPU6050_INT_PIN_CFG_DEFINED);
     if (err != ESP_OK) {
         return err;
     }
+    return write_checked(dev, (uint8_t)MPU6050_REG_INT_ENABLE, (uint8_t)MPU6050_INT_DATA_RDY_EN,
+                         (uint8_t)MPU6050_INT_ENABLE_DEFINED);
+}
+
+esp_err_t mpu6050_set_cycle_mode(hal_i2c_dev_t dev, uint8_t lp_wake)
+{
+    if (lp_wake > MPU6050_LP_WAKE_40HZ) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    /* 1. No more data-ready pulses: in standby nobody waits for them, and the INT pin must not
+     *    look like a sampler event. The read-back also clears a still-latched INT (any-read-clear). */
+    esp_err_t err = write_checked(dev, (uint8_t)MPU6050_REG_INT_ENABLE, 0x00U, (uint8_t)MPU6050_INT_ENABLE_DEFINED);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    /* 2. Clock to the internal 8 MHz oscillator (CLKSEL = 0) and temperature off, still awake and
+     *    not cycling. Today the clock is the X-gyro PLL; step 3 puts that gyro in standby, so the
+     *    clock is moved away from it first rather than pulled from under the chip. */
+    const uint8_t pwr1_internal = (uint8_t)MPU6050_PWR_TEMP_DIS;
+    err = write_checked(dev, (uint8_t)MPU6050_REG_PWR_MGMT_1, pwr1_internal, (uint8_t)MPU6050_ALL_BITS);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    /* 3. Wake rate and gyro standby BEFORE cycling starts, so the first cycle already runs at
+     *    the chosen rate (the reset value of LP_WAKE_CTRL is 0 = 1.25 Hz: a first wait of 800 ms). */
+    const uint8_t pwr2 = (uint8_t)(((lp_wake & 0x03U) << MPU6050_LP_WAKE_SHIFT) | MPU6050_STBY_GYRO);
+    err = write_checked(dev, (uint8_t)MPU6050_REG_PWR_MGMT_2, pwr2, (uint8_t)MPU6050_ALL_BITS);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    /* 4. Start cycling: SLEEP = 0, CYCLE = 1, TEMP_DIS = 1, CLKSEL = 0 → 0x28. */
+    const uint8_t pwr1_cycle = (uint8_t)(MPU6050_PWR_CYCLE | MPU6050_PWR_TEMP_DIS);
+    return write_checked(dev, (uint8_t)MPU6050_REG_PWR_MGMT_1, pwr1_cycle, (uint8_t)MPU6050_ALL_BITS);
+}
+
+esp_err_t mpu6050_set_active(hal_i2c_dev_t dev)
+{
+    /* The reverse order of mpu6050_set_cycle_mode(). Gyros on first (PWR_MGMT_2 = 0, also LP_WAKE
+     * back to its reset value), because the PLL selected next takes its clock from the X gyro. */
+    esp_err_t err = write_checked(dev, (uint8_t)MPU6050_REG_PWR_MGMT_2, 0x00U, (uint8_t)MPU6050_ALL_BITS);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    /* Then the same PWR_MGMT_1 as mpu6050_init(): awake, no cycle, temperature on, X-gyro PLL. */
+    err = write_checked(dev, (uint8_t)MPU6050_REG_PWR_MGMT_1, (uint8_t)MPU6050_PWR_CLKSEL_PLL_XGYRO,
+                        (uint8_t)MPU6050_ALL_BITS);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    /* Last, data-ready back on: from here the INT pin pulses at 1 kHz again (CONFIG, SMPLRT_DIV and
+     * INT_PIN_CFG were never touched, so they still hold the T06/T07 setup). The caller must have
+     * the sampler ready before this call. */
     return write_checked(dev, (uint8_t)MPU6050_REG_INT_ENABLE, (uint8_t)MPU6050_INT_DATA_RDY_EN,
                          (uint8_t)MPU6050_INT_ENABLE_DEFINED);
 }
@@ -177,8 +241,9 @@ esp_err_t mpu6050_read_setup(hal_i2c_dev_t dev, mpu6050_setup_t *out)
     if (err != ESP_OK) {
         return err;
     }
-    uint8_t pwr = 0U;
-    err = hal_i2c_read_regs(dev, (uint8_t)MPU6050_REG_PWR_MGMT_1, &pwr, sizeof(pwr));
+    /* PWR_MGMT_1 (0x6B) and PWR_MGMT_2 (0x6C) are neighbours: one 2-byte burst. */
+    uint8_t pwr[2] = {0};
+    err = hal_i2c_read_regs(dev, (uint8_t)MPU6050_REG_PWR_MGMT_1, pwr, sizeof(pwr));
     if (err != ESP_OK) {
         return err;
     }
@@ -193,7 +258,8 @@ esp_err_t mpu6050_read_setup(hal_i2c_dev_t dev, mpu6050_setup_t *out)
     out->smplrt_div = block[0];
     out->config = block[1];
     out->accel_config = block[3];
-    out->pwr_mgmt_1 = pwr;
+    out->pwr_mgmt_1 = pwr[0];
+    out->pwr_mgmt_2 = pwr[1];
     out->int_pin_cfg = ints[0];
     out->int_enable = ints[1];
     return ESP_OK;

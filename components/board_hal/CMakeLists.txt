@@ -14,8 +14,9 @@
 # - esp_common: esp_attr.h (RTC_NOINIT_ATTR) for hal_rtcmem.c (T13). A common requirement, listed
 #   only in this comment, like freertos below.
 # - esp_system also holds esp_task_wdt.h for hal_wdt.c (T14).
+# - esp_hw_support also holds esp_sleep.h for hal_sleep.c (T15).
 # freertos (vTaskDelay in hal_time.c) is a common requirement of every component, so it is not listed.
-idf_component_register(SRCS "hal_sys.c" "hal_time.c" "hal_gpio.c" "hal_ledc.c" "hal_i2c.c" "hal_tick.c" "hal_rtcmem.c" "hal_wdt.c"
+idf_component_register(SRCS "hal_sys.c" "hal_time.c" "hal_gpio.c" "hal_ledc.c" "hal_i2c.c" "hal_tick.c" "hal_rtcmem.c" "hal_wdt.c" "hal_sleep.c"
                        INCLUDE_DIRS "include"
                        PRIV_REQUIRES esp_system esp_timer esp_driver_gpio esp_driver_ledc esp_driver_i2c
                                      esp_driver_gptimer esp_hw_support esp_rom)

@@ -11,17 +11,24 @@
 #include "esp_err.h"
 #include "esp_log.h"
 
+#include "analysis.h"
 #include "app_config.h"
+#include "bmp280.h"
+#include "bmp280_calc.h"
 #include "board_pins.h"
 #include "buttons.h"
 #include "hal_gpio.h"
+#include "hal_i2c.h"
 #include "hal_ledc.h"
+#include "hal_sleep.h"
 #include "hal_tick.h"
 #include "hal_sys.h"
 #include "hal_time.h"
 #include "hal_wdt.h"
 #include "indicator.h"
 #include "monitor_fsm.h"
+#include "mpu6050.h"
+#include "sampler_task.h"
 #include "threshold.h"
 
 static const char *TAG = "control";
@@ -127,11 +134,13 @@ static void log_windows(const window_stats_t *ws)
              w->n_temp, ws->windows, s_drops, s_led_err, monitor_fsm_state_name(monitor_fsm_state(&s_fsm)), stack_free);
 }
 
-/* Milliseconds since boot from the FreeRTOS tick (1 tick = 1 ms, CONFIG_FREERTOS_HZ=1000). Both T09
- * log lines use this clock, so the gap between them is exact to a tick. */
+/* Milliseconds since boot. T15: from the µs clock (esp_timer), no longer from the FreeRTOS tick count.
+ * Light sleep stops the clocks; IDF moves esp_timer forward by the time slept (sleep_modes.c
+ * esp_timer_private_set), but the RTOS tick counter is not part of that, so a tick-based clock would
+ * run slow in standby: the green LED's 2 s blink and the T16 60 s idle timer would stretch. */
 static uint32_t now_ms(void)
 {
-    return (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+    return (uint32_t)(hal_time_now_us() / 1000);
 }
 
 /* Signed 0.01 degC as "-1.05" without float. */
@@ -140,14 +149,14 @@ static uint32_t now_ms(void)
     ((c) < 0) ? "-" : "", (((c) < 0) ? -(c) : (c)) / CENTI_PER_DEGREE, (((c) < 0) ? -(c) : (c)) % CENTI_PER_DEGREE
 
 /* T09: both signals through their thresholds, one log line per level change (never per window). */
-static void feed_thresholds(const analysis_result_t *w)
+static void feed_thresholds(const analysis_result_t *w, uint32_t rate_hz)
 {
     if (!s_thresholds_ok) {
         return;
     }
-    /* The window's real length: 50 good samples at 1 kHz = 50 ms. From the sample count, not a
-     * constant, so the qualification stays in milliseconds whatever the window holds. */
-    const uint32_t dt_ms = (w->n_accel * 1000U) / APP_SAMPLE_RATE_HZ;
+    /* The window's real length: 50 good samples at 1 kHz = 50 ms, 5 samples at 10 Hz = 500 ms (T15).
+     * From the sample count and the rate they came at, so the qualification stays in milliseconds. */
+    const uint32_t dt_ms = (w->n_accel * 1000U) / rate_hz;
     const uint32_t t = now_ms();
     /* rms_mg is unsigned; the thresholds take int32. Clamp so a crazy value cannot turn negative. */
     const int32_t vib = (w->rms_mg > (uint32_t)INT32_MAX) ? INT32_MAX : (int32_t)w->rms_mg;
@@ -256,6 +265,235 @@ static void simulate_crash(void)
     abort();
 }
 
+/* ---- T15: standby (ADR-004, learner's decision A: this task owns the bus in standby) --------------- */
+
+/* Defined further down with the other event handlers; the standby cycle produces windows too. */
+static void handle_window(const analysis_result_t *w, window_stats_t *ws, uint32_t t_ms, uint32_t rate_hz);
+
+static const char *TAG_MPU6050 = "mpu6050";
+static const char *TAG_BMP280 = "bmp280";
+static const char *TAG_SLEEP = "sleep";
+
+/* Both buttons wake the chip from light sleep (pull-up buttons: LOW = pressed). 1ULL: a 64-bit mask,
+ * since the S3 has pins above 31. */
+static const uint64_t BTN_WAKE_MASK = (1ULL << PIN_BTN_ACK) | (1ULL << PIN_BTN_MODE);
+
+static struct {
+    bool on;         /* the 10 Hz cycle runs; the sampler is parked */
+    bool must_wait;  /* the last sleep was refused: block on the queue instead of spinning */
+    analysis_t an;   /* 10 Hz / 500 ms, gravity estimate taken over from the sampler */
+    int64_t next_us; /* the next 100 ms boundary (absolute: no drift) */
+    int64_t log_us;  /* the next once-a-second line */
+    int64_t wake_us; /* when the last sleep ended (-1: no sleep yet), for awake_max */
+    int64_t awake_max_us;
+    int32_t temp_centi;
+    uint32_t cycles, i2c_err, resync;              /* per second */
+    uint32_t wake_timer, wake_gpio, wake_other;    /* per second: real sleeps by wake cause */
+    uint32_t skip_short, skip_pin, rejected, busy; /* per second: passes that did not sleep */
+} s_sb;
+
+static void standby_reset_counts(void)
+{
+    s_sb.cycles = s_sb.i2c_err = s_sb.resync = 0U;
+    s_sb.wake_timer = s_sb.wake_gpio = s_sb.wake_other = 0U;
+    s_sb.skip_short = s_sb.skip_pin = s_sb.rejected = s_sb.busy = 0U;
+    s_sb.awake_max_us = 0;
+}
+
+static void standby_bus_fault(void)
+{
+    s_sb.i2c_err++;
+    sampler_count_i2c_fault(); /* same counter and black-box steps as the sampler's */
+}
+
+/* SET_RATE_STANDBY. The sampler parks first (handoff), then this task, the new bus owner, puts the
+ * sensors into their low-power modes and logs the read-backs (TASKS.md T15 step 1). Any failure
+ * leaves the device sampling at 1 kHz: a half-asleep sensor is worse than no standby. */
+static void standby_enter(void)
+{
+    if (s_sb.on) {
+        return;
+    }
+    const sampler_config_t *cfg = sampler_config();
+    if (cfg == NULL || !sampler_park(APP_SAMPLER_HANDOFF_TIMEOUT_MS)) {
+        ESP_LOGE(TAG, "standby: the sampler did not park, staying at 1 kHz");
+        return;
+    }
+    (void)hal_gpio_int_enable(false); /* before the MPU stops: no stray edge on the way */
+    esp_err_t err = mpu6050_set_cycle_mode(cfg->mpu, MPU6050_LP_WAKE_20HZ);
+    if (err != ESP_OK) {
+        standby_bus_fault();
+        ESP_LOGE(TAG_MPU6050, "cycle mode: %s, staying at 1 kHz", esp_err_to_name(err));
+        (void)sampler_resume(APP_SAMPLER_HANDOFF_TIMEOUT_MS); /* set_active() undoes the half-way state */
+        return;
+    }
+    mpu6050_setup_t su;
+    if (mpu6050_read_setup(cfg->mpu, &su) == ESP_OK) {
+        ESP_LOGI(TAG_MPU6050, "pwr_mgmt_1=0x%02x pwr_mgmt_2=0x%02x int_enable=0x%02x", su.pwr_mgmt_1, su.pwr_mgmt_2,
+                 su.int_enable);
+    }
+    if (cfg->bmp != HAL_I2C_DEV_INVALID) {
+        /* normal -> sleep -> forced (the datasheet has no direct arrow). The first forced conversion
+         * starts here, so the first standby cycle already has a fresh temperature. */
+        uint8_t ctrl_meas = 0U;
+        err = bmp280_set_mode(cfg->bmp, BMP280_MODE_SLEEP, &ctrl_meas);
+        if (err == ESP_OK) {
+            err = bmp280_set_mode(cfg->bmp, BMP280_MODE_FORCED, &ctrl_meas);
+        }
+        if (err != ESP_OK) {
+            standby_bus_fault();
+        }
+        ESP_LOGI(TAG_BMP280, "mode=forced ctrl_meas=0x%02x err=%s", ctrl_meas, esp_err_to_name(err));
+    }
+    sampler_copy_analysis(&s_sb.an);
+    analysis_set_rate(&s_sb.an, APP_STANDBY_RATE_HZ, APP_STANDBY_WINDOW_MS);
+    const int64_t now = hal_time_now_us();
+    s_sb.next_us = now + APP_STANDBY_PERIOD_US;
+    s_sb.log_us = now + APP_STANDBY_LOG_PERIOD_US;
+    s_sb.wake_us = -1;
+    s_sb.must_wait = false;
+    standby_reset_counts();
+    s_sb.on = true;
+}
+
+/* SET_RATE_ACTIVE (MODE short, or a WARNING/ALARM level in standby). Hand the bus back; the sampler,
+ * the new owner, sets the sensors to their 1 kHz modes. From now on this task does not sleep. */
+static void standby_leave(void)
+{
+    if (!s_sb.on) {
+        return;
+    }
+    s_sb.on = false;
+    const int64_t t0 = hal_time_now_us();
+    const bool ok = sampler_resume(APP_SAMPLER_HANDOFF_TIMEOUT_MS);
+    ESP_LOGI(TAG, "standby: left, sampler resumed %s in %" PRId64 " us", ok ? "ok" : "WITH AN ERROR",
+             hal_time_now_us() - t0);
+}
+
+/* One 100 ms standby sample (TASKS.md T15 step 2). The BMP280 conversion was started one cycle ago
+ * and finished during the sleep (6.4 ms max), so it is read at once and the next one is started:
+ * nothing here waits for a conversion. */
+static void standby_cycle(window_stats_t *ws, uint32_t t_ms)
+{
+    const sampler_config_t *cfg = sampler_config();
+    if (cfg->bmp != HAL_I2C_DEV_INVALID) {
+        int32_t adc_t = 0;
+        const esp_err_t terr = bmp280_read_raw_temp(cfg->bmp, &adc_t);
+        if (terr == ESP_OK) {
+            s_sb.temp_centi = bmp280_calc_temp_centi(&cfg->calib, adc_t);
+            analysis_feed_temp(&s_sb.an, s_sb.temp_centi);
+        } else if (terr != BMP280_ERR_NO_DATA) {
+            standby_bus_fault();
+        }
+        uint8_t ctrl_meas = 0U;
+        if (bmp280_set_mode(cfg->bmp, BMP280_MODE_FORCED, &ctrl_meas) != ESP_OK) {
+            standby_bus_fault();
+        }
+    }
+    int16_t x = 0;
+    int16_t y = 0;
+    int16_t z = 0;
+    if (mpu6050_read_accel(cfg->mpu, &x, &y, &z) == ESP_OK) {
+        analysis_feed_accel(&s_sb.an, (int32_t)x - APP_MPU_OFFSET_X, (int32_t)y - APP_MPU_OFFSET_Y,
+                            (int32_t)z - APP_MPU_OFFSET_Z);
+    } else {
+        standby_bus_fault();
+    }
+    s_sb.cycles++;
+    analysis_result_t res;
+    if (analysis_window_ready(&s_sb.an, &res)) {
+        handle_window(&res, ws, t_ms, APP_STANDBY_RATE_HZ); /* may change the state, even leave standby */
+    }
+}
+
+/* Every pass while in standby: the sample when its 100 ms boundary has come, the once-a-second line. */
+static void standby_tick(window_stats_t *ws, uint32_t t_ms)
+{
+    const int64_t now = hal_time_now_us();
+    if (now >= s_sb.next_us) {
+        standby_cycle(ws, t_ms);
+        s_sb.next_us += APP_STANDBY_PERIOD_US;
+        if (now >= s_sb.next_us) { /* more than a whole period behind: restart the grid, count it */
+            s_sb.next_us = now + APP_STANDBY_PERIOD_US;
+            s_sb.resync++;
+        }
+    }
+    if (s_sb.on && now >= s_sb.log_us) {
+        s_sb.log_us += APP_STANDBY_LOG_PERIOD_US;
+        ESP_LOGI(TAG,
+                 "standby: cycles/s=%" PRIu32 " i2c_err=%" PRIu32 " resync=%" PRIu32 " awake_max_us=%" PRId64
+                 " temp=" CENTI_FMT " | sleep: TIMER=%" PRIu32 " GPIO=%" PRIu32 " other=%" PRIu32 " skip_short=%" PRIu32
+                 " skip_pin=%" PRIu32 " busy=%" PRIu32 " rejected=%" PRIu32,
+                 s_sb.cycles, s_sb.i2c_err, s_sb.resync, s_sb.awake_max_us, CENTI_ARGS(s_sb.temp_centi),
+                 s_sb.wake_timer, s_sb.wake_gpio, s_sb.wake_other, s_sb.skip_short, s_sb.skip_pin, s_sb.busy,
+                 s_sb.rejected);
+        standby_reset_counts();
+    }
+}
+
+/* End of a standby pass: light-sleep until the next 100 ms boundary, unless something is still going on.
+ * Light sleep pauses the 1 kHz button tick, so the decoder must be idle (a 300 ms double-press window
+ * would otherwise only count the awake milliseconds), and nothing may be queued or waiting to print. */
+static void standby_sleep(void)
+{
+    s_sb.must_wait = false;
+    if (uxQueueMessagesWaiting(s_evt_q) > 0U) {
+        return; /* handle it first; the next pass comes at once */
+    }
+    if (!buttons_idle() || s_dump.active || s_state_log.pending) {
+        s_sb.busy++;
+        s_sb.must_wait = true;
+        return;
+    }
+    const int64_t t_sleep = hal_time_now_us();
+    if (s_sb.wake_us >= 0 && (t_sleep - s_sb.wake_us) > s_sb.awake_max_us) {
+        s_sb.awake_max_us = t_sleep - s_sb.wake_us;
+    }
+    const uint32_t r = hal_sleep_light_until(s_sb.next_us, BTN_WAKE_MASK);
+    if ((r & (HAL_WAKE_TIMER | HAL_WAKE_GPIO | HAL_WAKE_OTHER)) != 0U) {
+        s_sb.wake_us = hal_time_now_us();
+    }
+    if ((r & HAL_WAKE_TIMER) != 0U) {
+        s_sb.wake_timer++;
+    }
+    if ((r & HAL_WAKE_GPIO) != 0U) {
+        s_sb.wake_gpio++;
+        ESP_LOGI(TAG_SLEEP, "wake=GPIO t=%" PRIu32, now_ms()); /* fits the UART FIFO: does not block */
+    }
+    if ((r & HAL_WAKE_OTHER) != 0U) {
+        s_sb.wake_other++;
+    }
+    if ((r & HAL_SLEEP_SKIPPED_SHORT) != 0U) {
+        s_sb.skip_short++; /* the boundary is (nearly) here: the next pass samples at once */
+    }
+    if ((r & HAL_SLEEP_SKIPPED_PIN) != 0U) {
+        s_sb.skip_pin++;
+        s_sb.must_wait = true; /* a button is held: let the tick debounce it */
+    }
+    if ((r & HAL_SLEEP_REJECTED) != 0U) {
+        s_sb.rejected++;
+        s_sb.must_wait = true;
+    }
+}
+
+/* How long the next queue wait may block in standby: 0 after a real sleep (the boundary has come, or
+ * a button woke us), otherwise up to the boundary, at most one normal loop period. */
+static TickType_t standby_wait_ticks(void)
+{
+    if (!s_sb.must_wait) {
+        return 0;
+    }
+    const int64_t rest_us = s_sb.next_us - hal_time_now_us();
+    if (rest_us <= 0) {
+        return 0;
+    }
+    int64_t ms = (rest_us + 999) / 1000;
+    if (ms > (int64_t)APP_CONTROL_LOOP_MS) {
+        ms = APP_CONTROL_LOOP_MS;
+    }
+    return pdMS_TO_TICKS((uint32_t)ms);
+}
+
 /* The ONLY place that turns FSM actions into effects (TASKS.md T12 step 4). Bits run from bit 0
  * upwards, which is the order monitor_fsm.h defines. Actions whose real code comes later only log. */
 static void apply(fsm_actions_t r, fsm_event_t ev, uint32_t t_ms)
@@ -272,10 +510,10 @@ static void apply(fsm_actions_t r, fsm_event_t ev, uint32_t t_ms)
             s_state_log = (state_log_t){.pending = true, .r = r, .ev = ev, .t_ms = t_ms};
             break;
         case FSM_ACT_SET_RATE_ACTIVE:
-            ESP_LOGI(TAG, "rate active (1 kHz; the real switch is T15)");
+            standby_leave(); /* no-op when already active (e.g. at BOOT) */
             break;
         case FSM_ACT_SET_RATE_STANDBY:
-            ESP_LOGI(TAG, "rate standby (10 Hz; the real switch is T15)");
+            standby_enter();
             break;
         case FSM_ACT_RESTART_IDLE_TIMER:
             s_idle_t0_ms = t_ms;
@@ -484,14 +722,14 @@ static void handle_fault(const app_fault_evt_t *f, uint32_t t_ms)
     ESP_LOGW(TAG, "fault i2c count=%" PRIu32 " t=%" PRIu32, f->count, t_ms);
 }
 
-static void handle_window(const analysis_result_t *w, window_stats_t *ws, uint32_t t_ms)
+static void handle_window(const analysis_result_t *w, window_stats_t *ws, uint32_t t_ms, uint32_t rate_hz)
 {
     ws->windows++;
     ws->last = *w;
     if (w->rms_mg > ws->rms_max_mg) {
         ws->rms_max_mg = w->rms_mg;
     }
-    feed_thresholds(w);
+    feed_thresholds(w, rate_hz);
     const fsm_level_t lvl = worst_level();
     if (lvl != s_level) {
         s_level = lvl;
@@ -537,20 +775,23 @@ static void control_task(void *arg)
 
     while (1) {
         app_evt_t evt;
-        /* 10 ms timeout: with no event the pass still refreshes the LED patterns below. */
-        const bool got = (xQueueReceive(s_evt_q, &evt, pdMS_TO_TICKS(APP_CONTROL_LOOP_MS)) == pdTRUE);
+        /* Active: 10 ms timeout, so with no event the pass still refreshes the LED patterns below.
+         * Standby (T15): usually no wait at all, because the sleep at the end of the pass is the wait. */
+        const TickType_t wait = s_sb.on ? standby_wait_ticks() : pdMS_TO_TICKS(APP_CONTROL_LOOP_MS);
+        const bool got = (xQueueReceive(s_evt_q, &evt, wait) == pdTRUE);
         const uint32_t t = now_ms();
 
         if (got && evt.type == EVT_BUTTON) {
             handle_button(&evt.button, t); /* sets the LEDs itself, before its log line */
-        } else {
-            if (got && evt.type == EVT_WINDOW) {
-                handle_window(&evt.window, &ws, t);
-            } else if (got && evt.type == EVT_FAULT) {
-                handle_fault(&evt.fault, t);
-            }
-            refresh_leds(t);
+        } else if (got && evt.type == EVT_WINDOW) {
+            handle_window(&evt.window, &ws, t, APP_SAMPLE_RATE_HZ);
+        } else if (got && evt.type == EVT_FAULT) {
+            handle_fault(&evt.fault, t);
         }
+        if (s_sb.on) {
+            standby_tick(&ws, t); /* the 100 ms sample, when due */
+        }
+        refresh_leds(t); /* writes only pins that change, so after handle_button() it costs nothing */
         print_state_log();
         dump_blackbox();
         /* T14: one feed per completed pass: event handled (or 10 ms timeout), LEDs refreshed, logs out.
@@ -558,10 +799,14 @@ static void control_task(void *arg)
         (void)hal_wdt_feed();
 
         if (ws.windows >= APP_CONTROL_LOG_EVERY_WINDOWS) {
-            /* Counting windows, not reading a clock: 20 windows = 1000 samples = 1 s of MPU time. */
+            /* Counting windows, not reading a clock: 20 windows = 1000 samples = 1 s of MPU time
+             * (in standby 20 windows of 500 ms = 10 s). */
             log_windows(&ws);
             log_tick_stats();
             ws = (window_stats_t){0};
+        }
+        if (s_sb.on) {
+            standby_sleep(); /* T15: the CPU sleeps here until the next 100 ms boundary or a button */
         }
     }
 }
@@ -571,8 +816,8 @@ bool control_task_start(blackbox_t *bb)
     s_bb = bb; /* before the task exists, so the task never sees NULL */
     s_evt_q = xQueueCreateStatic(APP_CONTROL_QUEUE_LEN, sizeof(app_evt_t), s_evt_storage, &s_evt_qbuf);
     /* Stack and TCB allocated once at boot, never in the loop (§9). */
-    const BaseType_t created = xTaskCreatePinnedToCore(control_task, APP_CONTROL_TASK_NAME, APP_CONTROL_STACK_BYTES, NULL,
-                                                       APP_CONTROL_PRIO, &s_task, APP_CONTROL_CORE);
+    const BaseType_t created = xTaskCreatePinnedToCore(control_task, APP_CONTROL_TASK_NAME, APP_CONTROL_STACK_BYTES,
+                                                       NULL, APP_CONTROL_PRIO, &s_task, APP_CONTROL_CORE);
     return created == pdPASS;
 }
 

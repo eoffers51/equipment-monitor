@@ -51,7 +51,18 @@ The spec's "10 times per second" and "cycle mode" cannot both be satisfied by th
 - Timestamps restart at 0 after a deep-sleep wake; the WAKE entry and the boot counter keep the black box readable (ADR-002).
 - The sleep-cycle counter lives in the black-box header, so the CRC covers it and a power loss resets it to 0 together with the log (§8 only asks that deep sleep preserves it).
 
+## Amendment 2026-11-30 (T15, learner's decisions)
+
+- **Bus ownership (decision A):** the control task owns the I2C bus in standby; the sampler parks behind a handshake (`sampler_park()` / `sampler_resume()`, binary semaphore). Rule: *the new bus owner configures the sensors* (control → cycle/forced, sampler → active/normal on resume), so the bus never has two users.
+- **Watchdog while parked (decision 2):** the parked sampler feeds on each 100 ms wait timeout; the stalled-sensor check moves to the control task, which feeds only after a complete standby pass.
+- **Standby analysis window = 1 sample (100 ms)**, not 500 ms: the threshold counts a window as its whole length, so a 500 ms window turned one tap into 500 ms of exceedance (bench: taps left standby). With 1-sample windows a real exceedance needs 3 samples in a row (300 ms > 200 ms), the same §2 rule as in active mode.
+- **BMP280:** each cycle reads the forced conversion started one cycle earlier and starts the next one, so no cycle waits for the 6.4 ms conversion (temperature is 100 ms old). The driver has one `bmp280_set_mode()` instead of `bmp280_forced_read()`.
+- **UART:** no explicit flush; IDF v6.1 `esp_light_sleep_start()` suspends the console UART and resumes it after the wake (`ESP_SLEEP_AUTO_FLUSH_SUSPEND_UART`), so lines are delayed, not cut. This replaces the `uart_wait_tx_done()` consequence above.
+- **Clock:** the control task's ms clock is `esp_timer` (corrected after light sleep); the FreeRTOS tick count is not (bench: IDF log stamps advanced 1.56 s over 28.1 s of standby).
+- **Sleep only when idle:** the button tick pauses in light sleep, so the control task sleeps only when the decoder is idle (`button_decoder_idle()`), nothing is queued and no dump or state line is pending.
+- **Blue off in standby** (deviation from §5): LEDC stops in light sleep (default `LEDC_SLEEP_MODE_NO_ALIVE_NO_PD`); `LEDC_SLEEP_MODE_KEEP_ALIVE` would need an RC_FAST clock running through every sleep. See docs/fsm.md.
+
 ## Action Items
-1. [ ] T15: `mpu6050_set_cycle_mode(20 Hz)`, `bmp280_forced_read()`, `hal_sleep_light_until(deadline, wake_gpios)`, standby loop in the control task, latency log.
+1. [x] T15: `mpu6050_set_cycle_mode(20 Hz)`, `bmp280_set_mode()` (instead of `bmp280_forced_read()`), `hal_sleep_light_until(deadline, wake_gpios)`, standby loop in the control task, latency log (see the amendment).
 2. [ ] T16: `SLEEP` state, wait-for-release, EXT1 arming, boot-time wake decoding, sleep-cycle counter.
 3. [ ] T16: meter check of the button pins during deep sleep (3.3 V expected); fallback to external pull-ups if not.

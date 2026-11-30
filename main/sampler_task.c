@@ -7,6 +7,7 @@
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "esp_err.h"
 #include "esp_log.h"
@@ -45,6 +46,15 @@ static analysis_t s_analysis;
  * control_post() never waits, so a full queue costs a record, never a sample. */
 static uint32_t s_i2c_err_total;
 
+/* T15 handoff. s_park_req is written by the control task (core 0) and read by the sampler (core 1):
+ * one aligned bool, volatile so every loop pass reads it again. The binary semaphore is the answer
+ * ("parked" / "resumed"); static storage, no heap (§9). */
+static volatile bool s_park_req;
+static volatile bool s_ready; /* the 1 kHz loop runs: the sampler can be parked */
+static StaticSemaphore_t s_ack_buf;
+static SemaphoreHandle_t s_ack;
+static volatile esp_err_t s_resume_err;
+
 static void count_i2c_fault(void)
 {
     s_i2c_err_total++;
@@ -57,17 +67,17 @@ static void count_i2c_fault(void)
 /* Per-second statistics, reset after every stats line, so each line describes one second.
  * Only this task touches them: no lock needed. */
 typedef struct {
-    uint32_t samples;   /* good MPU reads */
-    uint32_t i2c_err;   /* failed MPU reads */
-    uint32_t no_int;    /* waits that timed out: no edge for APP_SAMPLER_INT_TIMEOUT_MS */
-    int64_t dt_min_us;  /* ISR timestamp to ISR timestamp (§9: 1000 +- 50) */
+    uint32_t samples;  /* good MPU reads */
+    uint32_t i2c_err;  /* failed MPU reads */
+    uint32_t no_int;   /* waits that timed out: no edge for APP_SAMPLER_INT_TIMEOUT_MS */
+    int64_t dt_min_us; /* ISR timestamp to ISR timestamp (§9: 1000 +- 50) */
     int64_t dt_max_us;
     int64_t read_max_us; /* duration of the 6-byte MPU read */
     int64_t lat_sum_us;  /* ISR timestamp to read start, summed, for the average (meter check) */
     int64_t read_sum_us; /* read durations summed, for the average */
     int64_t dt_sum_us;   /* intervals summed, for the average: shows the MPU's own clock rate */
     uint32_t dt_count;
-    uint32_t lost;      /* samples the MPU made that we never read, from gaps in dt (see below) */
+    uint32_t lost;       /* samples the MPU made that we never read, from gaps in dt (see below) */
     uint32_t temp_reads; /* good BMP280 reads */
     uint32_t temp_err;   /* failed BMP280 reads (bus error or no data yet) */
 } sampler_stats_t;
@@ -110,14 +120,13 @@ static void log_report(const sampler_report_t *r)
     /* dt_avg in 0.01 us, because the interesting part is the fraction (1000.00 vs 998.50) */
     const int64_t dt_avg_c = (st->dt_count > 0U) ? ((st->dt_sum_us * 100) / st->dt_count) : -1;
     ESP_LOGI(TAG,
-             "samples=%" PRIu32 " lost=%" PRIu32 " ovr=%" PRIu32 " i2c_err=%" PRIu32 " no_int=%" PRIu32 " dt_min=%" PRId64
-             " dt_max=%" PRId64 " read_max=%" PRId64 " lat_avg=%" PRId64,
-             st->samples, st->lost, ovr, st->i2c_err, st->no_int, have_dt ? st->dt_min_us : -1, have_dt ? st->dt_max_us : -1,
-             st->read_max_us, lat_avg);
+             "samples=%" PRIu32 " lost=%" PRIu32 " ovr=%" PRIu32 " i2c_err=%" PRIu32 " no_int=%" PRIu32
+             " dt_min=%" PRId64 " dt_max=%" PRId64 " read_max=%" PRId64 " lat_avg=%" PRId64,
+             st->samples, st->lost, ovr, st->i2c_err, st->no_int, have_dt ? st->dt_min_us : -1,
+             have_dt ? st->dt_max_us : -1, st->read_max_us, lat_avg);
     /* Smallest free stack of the SAMPLER (bytes), measured from here so the sampler pays nothing. */
     const unsigned stack_free = (s_task != NULL) ? (unsigned)uxTaskGetStackHighWaterMark(s_task) : 0U;
-    ESP_LOGI(TAG,
-             "dt_avg=%" PRId64 ".%02" PRId64 " read_avg=%" PRId64 " stack_free=%u", dt_avg_c / 100, dt_avg_c % 100,
+    ESP_LOGI(TAG, "dt_avg=%" PRId64 ".%02" PRId64 " read_avg=%" PRId64 " stack_free=%u", dt_avg_c / 100, dt_avg_c % 100,
              read_avg, stack_free);
 
     /* One sample per second for a sanity check: corrected for this chip's offsets (app_config.h). */
@@ -131,6 +140,54 @@ static void log_report(const sampler_report_t *r)
     const int32_t t_mag = (temp_centi < 0) ? -temp_centi : temp_centi;
     ESP_LOGI(TAG, "mag=%.3f g temp=%s%" PRId32 ".%02" PRId32 " C temp_reads=%" PRIu32 " temp_err=%" PRIu32, mag_g, sign,
              t_mag / CENTI_PER_DEGREE, t_mag % CENTI_PER_DEGREE, st->temp_reads, st->temp_err);
+}
+
+/* T15: the sampler owns the bus again, so it sets the sensors back to their 1 kHz modes (the new owner
+ * configures). Order: BMP280 sleep -> normal (the datasheet has no forced -> normal arrow without sleep
+ * if a conversion is still running); the ESP32's INT interrupt ON before the MPU's INT_ENABLE, because
+ * INT is latched: an edge we did not see would leave it high, and no edge would come again. */
+static esp_err_t resume_sensors(void)
+{
+    esp_err_t first = ESP_OK;
+    if (s_cfg.bmp != HAL_I2C_DEV_INVALID) {
+        uint8_t ctrl_meas = 0U;
+        esp_err_t err = bmp280_set_mode(s_cfg.bmp, BMP280_MODE_SLEEP, &ctrl_meas);
+        if (err == ESP_OK) {
+            err = bmp280_set_mode(s_cfg.bmp, BMP280_MODE_NORMAL, &ctrl_meas);
+        }
+        if (err != ESP_OK) {
+            count_i2c_fault();
+            first = err;
+        }
+    }
+    /* An edge between "parked" and the control task's hal_gpio_int_enable(false) set "pending" with
+     * nobody to read it; clear it, or the first real edge would count as an overrun. */
+    hal_gpio_edge_done();
+    esp_err_t err = hal_gpio_int_enable(true);
+    if (err == ESP_OK) {
+        err = mpu6050_set_active(s_cfg.mpu);
+    }
+    if (err != ESP_OK) {
+        count_i2c_fault();
+        if (first == ESP_OK) {
+            first = err;
+        }
+    }
+    return first;
+}
+
+/* T15: wait here, without touching the bus, until the control task hands it back. Every
+ * APP_SAMPLER_PARK_WAIT_MS the wait ends and the watchdog is fed (decision 2): this loop is the
+ * sampler's work now, and if the task ever got stuck somewhere else it would stop feeding. */
+static void park_here(void)
+{
+    (void)xSemaphoreGive(s_ack); /* "parked": the bus belongs to the control task now */
+    while (s_park_req) {
+        (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(APP_SAMPLER_PARK_WAIT_MS));
+        (void)hal_wdt_feed();
+    }
+    s_resume_err = resume_sensors();
+    (void)xSemaphoreGive(s_ack); /* "resumed" */
 }
 
 static void sampler_task(void *arg)
@@ -174,8 +231,27 @@ static void sampler_task(void *arg)
     int16_t z = 0;
     int32_t temp_centi = 0;
     int64_t next_log_us = hal_time_now_us() + ((int64_t)APP_SAMPLER_STATS_PERIOD_MS * US_PER_MS);
+    s_ready = true;
 
     while (1) {
+        /* T15: at a sample boundary, never in the middle of a read. */
+        if (s_park_req) {
+            park_here();
+            /* Back at 1 kHz. The standby gap is not a run of lost samples, and the second the stats
+             * were collecting is gone: start both fresh. The partial window is dropped too (the
+             * gravity estimate stays). */
+            prev_edge_us = -1;
+            stats_reset(&st);
+            err_streak = 0U;
+            sample_no = 0U;
+            hal_gpio_edge_t edge_now;
+            hal_gpio_edge_get(&edge_now);
+            overruns_logged = edge_now.overruns;
+            analysis_set_rate(&s_analysis, APP_SAMPLE_RATE_HZ, APP_WINDOW_MS);
+            next_log_us = hal_time_now_us() + ((int64_t)APP_SAMPLER_STATS_PERIOD_MS * US_PER_MS);
+            ESP_LOGI(TAG, "resumed: 1 kHz, err=%s", esp_err_to_name(s_resume_err));
+        }
+
         /* Sleep until the ISR gives a notification, at most APP_SAMPLER_INT_TIMEOUT_MS.
          * pdTRUE: clear the count on return. 0 means the timeout expired, no edge came. */
         const uint32_t given = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(APP_SAMPLER_INT_TIMEOUT_MS));
@@ -298,8 +374,7 @@ static void sampler_task(void *arg)
             /* Hand the second over instead of printing it here: ESP_LOGI blocks for milliseconds,
              * and during that time the latched INT makes no edge (T07 checkpoint 3: dt_max 4 ms).
              * xQueueOverwrite copies ~70 bytes and never waits, even if the logger is behind. */
-            const sampler_report_t report = {
-                .st = st, .ovr = ovr, .temp_centi = temp_centi, .x = x, .y = y, .z = z};
+            const sampler_report_t report = {.st = st, .ovr = ovr, .temp_centi = temp_centi, .x = x, .y = y, .z = z};
             (void)xQueueOverwrite(s_report_q, &report);
             stats_reset(&st);
         }
@@ -312,10 +387,11 @@ bool sampler_task_start(sampler_boot_fn_t boot)
         return false;
     }
     s_boot = boot;
+    s_ack = xSemaphoreCreateBinaryStatic(&s_ack_buf);
     s_report_q = xQueueCreateStatic(1U, sizeof(sampler_report_t), s_report_storage, &s_report_qbuf);
     /* Stack and TCB allocated once at boot, never in the loop (§9). */
-    const BaseType_t created = xTaskCreatePinnedToCore(sampler_task, APP_SAMPLER_TASK_NAME, APP_SAMPLER_STACK_BYTES, NULL,
-                                                       APP_SAMPLER_PRIO, &s_task, APP_SAMPLER_CORE);
+    const BaseType_t created = xTaskCreatePinnedToCore(sampler_task, APP_SAMPLER_TASK_NAME, APP_SAMPLER_STACK_BYTES,
+                                                       NULL, APP_SAMPLER_PRIO, &s_task, APP_SAMPLER_CORE);
     return created == pdPASS;
 }
 
@@ -330,4 +406,49 @@ bool sampler_report_log(uint32_t wait_ms)
     }
     log_report(&r);
     return true;
+}
+
+bool sampler_park(uint32_t timeout_ms)
+{
+    if (!s_ready || s_ack == NULL) {
+        return false;
+    }
+    (void)xSemaphoreTake(s_ack, 0); /* no stale answer from an earlier handoff */
+    s_park_req = true;
+    if (xSemaphoreTake(s_ack, pdMS_TO_TICKS(timeout_ms)) == pdTRUE) {
+        return true;
+    }
+    /* No answer: withdraw. If it parks just now, it sees the request gone and resumes at once
+     * (resume_sensors() is safe to repeat: every write is absolute). */
+    s_park_req = false;
+    return false;
+}
+
+bool sampler_resume(uint32_t timeout_ms)
+{
+    if (!s_ready || s_ack == NULL) {
+        return false;
+    }
+    (void)xSemaphoreTake(s_ack, 0);
+    s_park_req = false;
+    xTaskNotifyGive(s_task); /* end its 100 ms wait now instead of at the next timeout */
+    if (xSemaphoreTake(s_ack, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) {
+        return false;
+    }
+    return s_resume_err == ESP_OK;
+}
+
+const sampler_config_t *sampler_config(void)
+{
+    return s_ready ? &s_cfg : NULL;
+}
+
+void sampler_copy_analysis(analysis_t *out)
+{
+    *out = s_analysis;
+}
+
+void sampler_count_i2c_fault(void)
+{
+    count_i2c_fault();
 }

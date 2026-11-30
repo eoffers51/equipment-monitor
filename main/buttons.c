@@ -22,6 +22,9 @@ static const char *TAG = "buttons";
 /* Only the tick ISR touches these after buttons_start(). */
 static button_decoder_t s_dec;
 static uint32_t s_tick_ms; /* the decoder's clock: +1 per tick */
+/* T15: "nothing in progress", copied from the decoder at the end of every tick, so the control task
+ * reads one bool instead of the ISR's half-updated decoder fields. Same core, aligned byte. */
+static volatile bool s_idle = true;
 
 /* IN THE ISR, every 1 ms (ADR-005 option A). Short and non-blocking: two pin reads, one decoder step,
  * and at most one queue send. Never ESP_LOG here. */
@@ -36,6 +39,7 @@ static bool tick_cb(void *arg)
     hal_gpio_button_read_both(PIN_BTN_ACK, PIN_BTN_MODE, &ack_high, &mode_high);
     /* Pull-up buttons: LOW = pressed. The decoder only knows "down". */
     const btn_event_t e = button_decoder_feed(&s_dec, !ack_high, !mode_high, s_tick_ms);
+    s_idle = button_decoder_idle(&s_dec);
     if (e.type == BTN_NONE) {
         return false;
     }
@@ -89,4 +93,9 @@ uint32_t buttons_fifo_overflows(void)
 uint32_t buttons_chord_held_ms(void)
 {
     return button_decoder_chord_held_ms(&s_dec);
+}
+
+bool buttons_idle(void)
+{
+    return s_idle;
 }

@@ -45,13 +45,12 @@ _Static_assert(APP_I2C_SCAN_FIRST_ADDR <= APP_I2C_SCAN_LAST_ADDR && APP_I2C_SCAN
                "scan range must be a valid 7-bit address range");
 
 /* T06: zero-g offsets of THIS GY-521's accelerometer, in raw counts at +-2 g, subtracted before
- * the magnitude (sampler_task.c, once-a-second sanity line). Measured 2026-11-28 with a two-point test per axis (board flat / chip down, and
- * the four edges): offset = (reading with the axis up + reading with the axis down) / 2.
- *   x: (16956 + -15750) / 2 = +603   (+0.037 g)
- *   y: (16278 + -16437) / 2 =  -80   (-0.005 g, rounded from -79.5)
- *   z: (19200 + -14118) / 2 = +2541  (+0.155 g; datasheet typical is +-80 mg, so this chip is off)
- * Sensitivity from the same readings, (up - down) / 2: 16353 / 16358 / 16659 counts/g, all within
- * 2 % of 16384, so only the offsets are corrected. A different module needs its own numbers. */
+ * the magnitude (sampler_task.c, once-a-second sanity line). Measured 2026-11-28 with a two-point test per axis (board
+ * flat / chip down, and the four edges): offset = (reading with the axis up + reading with the axis down) / 2. x:
+ * (16956 + -15750) / 2 = +603   (+0.037 g) y: (16278 + -16437) / 2 =  -80   (-0.005 g, rounded from -79.5) z: (19200 +
+ * -14118) / 2 = +2541  (+0.155 g; datasheet typical is +-80 mg, so this chip is off) Sensitivity from the same
+ * readings, (up - down) / 2: 16353 / 16358 / 16659 counts/g, all within 2 % of 16384, so only the offsets are
+ * corrected. A different module needs its own numbers. */
 #define APP_MPU_OFFSET_X 603
 #define APP_MPU_OFFSET_Y (-80)
 #define APP_MPU_OFFSET_Z 2541
@@ -133,6 +132,21 @@ _Static_assert(APP_I2C_SCAN_FIRST_ADDR <= APP_I2C_SCAN_LAST_ADDR && APP_I2C_SCAN
 #define APP_BTN_LONG_MS 2000U
 #define APP_BTN_HANG_MS 3000U
 #define APP_BTN_CRASH_MS 6000U
+
+/* Standby (T15, ADR-004): the control task samples every 100 ms (10 Hz) and light-sleeps in between.
+ * Analysis window 100 ms = 1 sample (learner's decision 2026-11-30, TASKS.md T15 amended): the threshold
+ * counts a window as its whole length, so a 500 ms window made one tap count as 500 ms > 200 ms and
+ * left standby. With 1-sample windows a tap is at most 100 ms (ignored) and a real exceedance needs
+ * 3 samples in a row (300 ms > 200 ms), the same §2 rule as in active mode. The MPU wakes itself at 20 Hz (cycle mode; there is no 10 Hz).
+ * Handoff: how long the control task waits for the sampler to park / resume (it parks within one
+ * sample normally, within APP_SAMPLER_PARK_WAIT_MS if INT is dead). Parked, the sampler wakes every
+ * 100 ms to feed the watchdog (learner's decision 2). */
+#define APP_STANDBY_PERIOD_US 100000
+#define APP_STANDBY_RATE_HZ 10U
+#define APP_STANDBY_WINDOW_MS 100U
+#define APP_STANDBY_LOG_PERIOD_US 1000000
+#define APP_SAMPLER_HANDOFF_TIMEOUT_MS 300U
+#define APP_SAMPLER_PARK_WAIT_MS 100U
 
 /* Period of the app_main loop. Timing inside the loop comes from the µs clock, not from
  * counting loops, so this only sets how quickly a change is noticed (at most this late). */

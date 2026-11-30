@@ -78,7 +78,10 @@ indicator_leds_t indicator_update(indicator_t *ind, fsm_state_t state, uint32_t 
     } else {
         leds.red = (state == FSM_ST_ALARM_ACK);
     }
-    leds.blue_duty = load_duty;
+    /* T15 (learner's decision 2026-11-30, deviation from §5): blue is off in STANDBY. LEDC stops its PWM
+     * during light sleep, so it could only flicker in the ~5 % awake time; keeping LEDC alive would keep a
+     * fast clock running in every sleep. Any vibration that matters leaves STANDBY within 300 ms. */
+    leds.blue_duty = (state == FSM_ST_STANDBY) ? 0U : load_duty;
 
     /* Layer 2: overlays replace only their own LEDs. The chord comes last, so it wins over the
      * reset code: it is what the operator is doing right now. */

@@ -11,6 +11,18 @@ void analysis_init(analysis_t *a, uint32_t rate_hz, uint32_t window_ms)
     }
 }
 
+void analysis_set_rate(analysis_t *a, uint32_t rate_hz, uint32_t window_ms)
+{
+    analysis_t fresh;
+    analysis_init(&fresh, rate_hz, window_ms);
+    /* Everything from the fresh state except the gravity filter. */
+    for (int i = 0; i < 3; i++) {
+        fresh.est[i] = a->est[i];
+    }
+    fresh.seeded = a->seeded;
+    *a = fresh;
+}
+
 void analysis_feed_accel(analysis_t *a, int32_t x, int32_t y, int32_t z)
 {
     const float in[3] = {(float)x, (float)y, (float)z};

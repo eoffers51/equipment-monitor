@@ -41,7 +41,7 @@ Companion to `TASK.md` (the spec). Section numbers like **§2** refer to that fi
 | T12 | FSM + indicator implementation, integration, latency | FSM | §3, §4, §5, §9 | `monitor_fsm`, `indicator` | ☑ 2026-11-29 (camera items by eye, CQs deferred) |
 | T13 | Black box in RTC RAM, dump on double press | Black box | §6 | `blackbox` | ☑ 2026-11-29 (RST loses the log: (a)/(b)/CQ2 amended, CQs deferred) |
 | T14 | Task watchdog, fault simulation, reset-cause flash code | Self-monitoring | §5, §7 | | ☑ 2026-11-29 (no hal_wdt_init / no name arg, CQs deferred) |
-| T15 | Standby: 10 Hz, sensor low-power modes, light sleep | Power | §8, §9 | | ☐ |
+| T15 | Standby: 10 Hz, sensor low-power modes, light sleep | Power | §8, §9 | | ☑ 2026-11-30 (100 ms window, blue off in standby, bmp280_set_mode, CQs deferred) |
 | T16 | Deep sleep after 60 s, button wake, sleep-cycle count | Power | §4, §6, §8 | | ☐ |
 | T17 | 10-minute soak: jitter, heap, latency table, alarm never sleeps | Integration | §8, §9 | | ☐ |
 | T18 | Final review + documentation | Wrap-up | all | | ☐ |
@@ -411,7 +411,7 @@ Steps:
 
 Steps:
 1. Entering `STANDBY`: disable the data-ready interrupt and `INT_ENABLE`; MPU → `CYCLE=1`, `TEMP_DIS=1`, gyro standby, `LP_WAKE_CTRL = 20 Hz`; BMP280 → sleep mode. Read back `PWR_MGMT_1/2`.
-2. Standby cycle every 100 ms: BMP280 forced conversion, MPU latest accel read, BMP280 read, `analysis` (re-initialised for 10 Hz, window = 500 ms), thresholds, FSM, LEDs, log, then light sleep until the next 100 ms boundary with GPIO wake on both buttons.
+2. Standby cycle every 100 ms: BMP280 forced conversion, MPU latest accel read, BMP280 read, `analysis` (re-initialised for 10 Hz, window = 100 ms = 1 sample; *amended 2026-11-30, learner's decision: a 500 ms window counted one tap as 500 ms of exceedance and broke the §2 spike rule*), thresholds, FSM, LEDs, log, then light sleep until the next 100 ms boundary with GPIO wake on both buttons.
 3. Leaving `STANDBY` (MODE short or an ALARM level): sensors back to active modes, `INT_ENABLE`, sampler re-armed, analysis back to 1 kHz.
 4. Latency in standby: same `lat_us` log on `ACK_PRESS` / `MODE_PRESS`.
 5. Bench: 60 s in standby at rest; 20 presses in standby; a 2 s shake in standby; toggle active/standby 10 times.

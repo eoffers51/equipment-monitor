@@ -34,9 +34,17 @@
  * ACCEL_CONFIG / ACCEL_XOUT: AFS_SEL = 0 -> 16384 LSB/g. */
 #define MPU6050_COUNTS_PER_G_2G 16384
 
+/* LP_WAKE_CTRL codes (PWR_MGMT_2 bits 7:6): how often the chip wakes itself in cycle mode (T15).
+ * These four are all the chip offers: there is no 10 Hz. */
+#define MPU6050_LP_WAKE_1_25HZ 0x00U
+#define MPU6050_LP_WAKE_5HZ 0x01U
+#define MPU6050_LP_WAKE_20HZ 0x02U
+#define MPU6050_LP_WAKE_40HZ 0x03U
+
 /* The four setup registers as the chip holds them, for the log and for checks. */
 typedef struct {
     uint8_t pwr_mgmt_1;   /* register 107 (0x6B) */
+    uint8_t pwr_mgmt_2;   /* register 108 (0x6C), T15 */
     uint8_t config;       /* register 26 (0x1A) */
     uint8_t smplrt_div;   /* register 25 (0x19) */
     uint8_t accel_config; /* register 28 (0x1C) */
@@ -71,7 +79,25 @@ esp_err_t mpu6050_configure(hal_i2c_dev_t dev, uint8_t dlpf_cfg, uint8_t smplrt_
  *  different; otherwise the hal_i2c error. Task context only, never from an ISR. */
 esp_err_t mpu6050_int_config(hal_i2c_dev_t dev);
 
-/** Register dump helper: read PWR_MGMT_1, CONFIG, SMPLRT_DIV, ACCEL_CONFIG, INT_PIN_CFG and
+/** Standby (T15, ADR-004): switch the chip to accelerometer-only cycle mode. Writes, each read back:
+ *  INT_ENABLE = 0x00 (no data-ready), PWR_MGMT_1 = 0x08 (internal clock, temperature off),
+ *  PWR_MGMT_2 = lp_wake << 6 | 0x07 (wake rate, gyros in standby), PWR_MGMT_1 = 0x28 (CYCLE).
+ *  With MPU6050_LP_WAKE_20HZ the result is pwr_mgmt_1 = 0x28, pwr_mgmt_2 = 0x87. Afterwards the
+ *  accelerometer registers hold the latest self-timed sample; read them with mpu6050_read_accel().
+ *  `lp_wake`: MPU6050_LP_WAKE_*. Returns ESP_OK; ESP_ERR_INVALID_ARG for another code (nothing is
+ *  written); MPU6050_ERR_READBACK if a register reads back different; otherwise the hal_i2c error
+ *  (the chip may then be half-way: call mpu6050_set_active() to get back to a known state).
+ *  The sampler must be parked first: INT stops here. Task context only, never from an ISR. */
+esp_err_t mpu6050_set_cycle_mode(hal_i2c_dev_t dev, uint8_t lp_wake);
+
+/** Back to active 1 kHz sampling after mpu6050_set_cycle_mode(): PWR_MGMT_2 = 0x00, PWR_MGMT_1 =
+ *  0x01 (X-gyro PLL), INT_ENABLE = 0x01 (data-ready), each read back. CONFIG, SMPLRT_DIV and
+ *  INT_PIN_CFG are unchanged from mpu6050_configure() / mpu6050_int_config().
+ *  Returns ESP_OK; MPU6050_ERR_READBACK if a register reads back different; otherwise the hal_i2c
+ *  error. The sampler must be ready for data-ready before this call. Task context only. */
+esp_err_t mpu6050_set_active(hal_i2c_dev_t dev);
+
+/** Register dump helper: read PWR_MGMT_1, PWR_MGMT_2, CONFIG, SMPLRT_DIV, ACCEL_CONFIG, INT_PIN_CFG and
  *  INT_ENABLE into `*out`.
  *  Returns ESP_OK; ESP_ERR_INVALID_ARG for a NULL `out`; otherwise the hal_i2c error.
  *  Task context only, never from an ISR. */

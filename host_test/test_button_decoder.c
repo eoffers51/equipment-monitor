@@ -333,10 +333,50 @@ static void test_works_across_the_32_bit_ms_wrap(void)
     expect_sequence(&s, want, 3);
 }
 
+/* T15: idle = nothing in progress. Light sleep may only start then. */
+static void test_idle_only_when_nothing_is_in_progress(void)
+{
+    sim_t s;
+    sim_init(&s, 1000);
+    TEST_ASSERT_TRUE(button_decoder_idle(&s.dec)); /* just initialised: quiet and released */
+
+    hold(&s, false, true, 1); /* first raw contact: debounce has started */
+    TEST_ASSERT_FALSE(button_decoder_idle(&s.dec));
+    hold(&s, false, true, 99); /* debounced and held */
+    TEST_ASSERT_FALSE(button_decoder_idle(&s.dec));
+
+    hold(&s, false, false, 20); /* released and debounced, but the 300 ms double window runs */
+    TEST_ASSERT_FALSE(button_decoder_idle(&s.dec));
+    TEST_ASSERT_EQUAL_UINT32(0, count(&s, BTN_MODE_SHORT));
+
+    hold(&s, false, false, 400); /* window over: SHORT delivered, FIFO empty, lines quiet */
+    TEST_ASSERT_EQUAL_UINT32(1, count(&s, BTN_MODE_SHORT));
+    TEST_ASSERT_TRUE(button_decoder_idle(&s.dec));
+}
+
+static void test_not_idle_while_events_wait_in_the_fifo(void)
+{
+    sim_t s;
+    sim_init(&s, 1000);
+    /* Both pressed in the same ms: both PRESS events are due on tick 8, but feed() returns one per
+     * tick, so after tick 8 the second still waits in the FIFO. */
+    hold(&s, true, true, 8);
+    TEST_ASSERT_EQUAL_UINT32(1, s.log.n);
+    TEST_ASSERT_EQUAL_UINT8(1, s.dec.fifo_count);
+    TEST_ASSERT_FALSE(button_decoder_idle(&s.dec));
+    /* A chord shorter than hang_ms gives no event on release (see the 2 s chord test), so 20 ms after
+     * the release (8 to debounce + 8 quiet) nothing is in progress any more. */
+    hold(&s, false, false, 20);
+    TEST_ASSERT_EQUAL_UINT32(2, s.log.n);
+    TEST_ASSERT_TRUE(button_decoder_idle(&s.dec));
+}
+
 void run_button_decoder_tests(void)
 {
     UnitySetTestFile(__FILE__);
     RUN_TEST(test_init_rejects_bad_timings);
+    RUN_TEST(test_idle_only_when_nothing_is_in_progress);
+    RUN_TEST(test_not_idle_while_events_wait_in_the_fifo);
     RUN_TEST(test_nothing_happens_when_nobody_touches_it);
     RUN_TEST(test_7_ms_bounce_burst_gives_one_press_stamped_at_first_contact);
     RUN_TEST(test_noise_glitch_gives_nothing_and_leaves_no_stale_stamp);

@@ -88,10 +88,11 @@ Patterns: green 1 Hz (500/500) or 0.5 Hz (100/1900); red 5 Hz (100/100) or solid
 | `WARNING` | 500/500 | on | off | load |
 | `ALARM` | 500/500 | off | 100/100 | load |
 | `ALARM_ACK` | 500/500 | off | on | load |
-| `STANDBY` | 100/1900 | off | off | load (10 Hz data) |
+| `STANDBY` | 100/1900 | off | off | off (T15 decision, see below) |
 | `SLEEP` | off | off | off | off |
 
 - Blink phase = `now_ms % period`, ON first (`(now_ms % 1000) < 500`). A press edge restarts green's ON phase (§9 feedback, ADR-005) by shifting the phase origin.
+- Blue is off in `STANDBY` (learner's decision 2026-11-30, a deviation from §5): LEDC stops its PWM during light sleep, so blue could only flicker in the ~5 % awake time, and keeping LEDC alive would keep a fast clock running through every sleep. Any vibration above the warning level leaves `STANDBY` within 300 ms, and blue works again.
 - Yellow is off in `ALARM` and `ALARM_ACK`: red says more, and two warning colours at once read as noise.
 - Blue = load in every awake state; the 10 mg noise floor (T08) maps to duty 0.
 

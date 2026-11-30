@@ -72,7 +72,7 @@ static void test_state_table_yellow_red_blue(void)
     l = at(&ind, FSM_ST_STANDBY, 40);
     TEST_ASSERT_FALSE(l.yellow);
     TEST_ASSERT_FALSE(l.red);
-    TEST_ASSERT_EQUAL_UINT8(77, l.blue_duty);
+    TEST_ASSERT_EQUAL_UINT8(0, l.blue_duty); /* T15 decision: LEDC stops in light sleep, so blue is off */
 }
 
 static void test_sleep_is_all_off_even_with_an_overlay(void)

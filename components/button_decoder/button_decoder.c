@@ -171,3 +171,15 @@ const char *button_decoder_event_name(btn_event_type_t type)
         return "?";
     }
 }
+
+static bool line_idle(const btn_line_t *l, uint8_t debounce)
+{
+    return !l->stable && l->diff_count == 0U && l->quiet_count >= debounce;
+}
+
+bool button_decoder_idle(const button_decoder_t *d)
+{
+    const uint8_t deb = d->cfg.debounce_samples;
+    return line_idle(&d->ack, deb) && line_idle(&d->mode, deb) && d->mode_state == MODE_ST_IDLE && !d->chord_active &&
+           d->fifo_count == 0U;
+}

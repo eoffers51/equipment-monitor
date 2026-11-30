@@ -34,6 +34,11 @@ typedef struct {
 /* rate_hz × window_ms / 1000 must be ≥ 1 (1000 Hz × 50 ms = 50 samples). */
 void analysis_init(analysis_t *a, uint32_t rate_hz, uint32_t window_ms);
 
+/* T15: change the window length for a new sample rate (1 kHz / 50 ms active, 10 Hz / 500 ms standby).
+ * The window in progress is dropped (its samples came at the old rate); the gravity estimate is KEPT,
+ * so the first standby window does not see gravity as a 1 g "vibration". */
+void analysis_set_rate(analysis_t *a, uint32_t rate_hz, uint32_t window_ms);
+
 /* One accelerometer sample, offset-corrected, in LSB. int32: raw int16 minus the offset can leave the int16 range. */
 void analysis_feed_accel(analysis_t *a, int32_t x, int32_t y, int32_t z);
 

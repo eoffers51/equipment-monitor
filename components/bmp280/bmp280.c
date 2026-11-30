@@ -228,6 +228,53 @@ esp_err_t bmp280_configure(hal_i2c_dev_t dev, uint8_t osrs_t, uint8_t osrs_p, ui
     return ESP_OK;
 }
 
+esp_err_t bmp280_set_mode(hal_i2c_dev_t dev, uint8_t mode, uint8_t *out_ctrl_meas)
+{
+    if (out_ctrl_meas == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (mode != BMP280_MODE_SLEEP && mode != BMP280_MODE_FORCED && mode != BMP280_MODE_NORMAL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    /* Read-modify-write: only the 2 mode bits change, the oversampling bits stay what
+     * bmp280_configure() set. */
+    uint8_t now = 0U;
+    esp_err_t err = hal_i2c_read_regs(dev, (uint8_t)BMP280_REG_CTRL_MEAS, &now, sizeof(now));
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    /* The datasheet's mode diagram has no arrow between normal and forced: both go through sleep.
+     * Refused here, so a wrong order shows up as an error instead of a chip that quietly keeps
+     * measuring in normal mode. */
+    const uint8_t mode_now = (uint8_t)((now >> BMP280_CTRL_MEAS_MODE_SHIFT) & BMP280_MODE_MASK);
+    if (mode == BMP280_MODE_FORCED && mode_now == BMP280_MODE_NORMAL) {
+        *out_ctrl_meas = now;
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    const uint8_t mode_bits = (uint8_t)(BMP280_MODE_MASK << BMP280_CTRL_MEAS_MODE_SHIFT);
+    const uint8_t ctrl_meas =
+        (uint8_t)((now & (uint8_t)~mode_bits) | ((mode & BMP280_MODE_MASK) << BMP280_CTRL_MEAS_MODE_SHIFT));
+    err = hal_i2c_write_reg(dev, (uint8_t)BMP280_REG_CTRL_MEAS, ctrl_meas);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    uint8_t readback = 0U;
+    err = hal_i2c_read_regs(dev, (uint8_t)BMP280_REG_CTRL_MEAS, &readback, sizeof(readback));
+    if (err != ESP_OK) {
+        return err;
+    }
+    *out_ctrl_meas = readback;
+
+    /* Same rule as bmp280_configure(): in forced mode the chip may already be back in sleep (00)
+     * when the read-back arrives, so only the oversampling bits are compared then. */
+    const uint8_t compare = (mode == BMP280_MODE_FORCED) ? (uint8_t)~mode_bits : 0xFFU;
+    return ((readback & compare) == (ctrl_meas & compare)) ? ESP_OK : BMP280_ERR_READBACK;
+}
+
 esp_err_t bmp280_read_raw_temp(hal_i2c_dev_t dev, int32_t *out_adc_t)
 {
     if (out_adc_t == NULL) {

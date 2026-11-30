@@ -540,3 +540,42 @@ Two chords aimed at 4 s ran past 6 s (crash instead of hang): release on yellow 
 ### Control questions
 
 Deferred to the end of the project (learner's decision, 2026-11-29).
+
+## T15 Standby: 10 Hz, sensor low-power modes, light sleep (2026-11-30)
+
+### Results
+
+Learner's decisions: A (the control task owns the I2C bus in standby; the sampler parks behind a
+handshake, "the new bus owner configures"), 2 (the parked sampler feeds the watchdog on each 100 ms
+wait timeout), standby window 1 sample = 100 ms instead of 500 ms (TASKS.md amended), blue off in
+standby (deviation from §5: LEDC stops in light sleep). Code by Claude on request.
+MPU cycle mode: INT_ENABLE 0 → PWR_MGMT_1 0x08 → PWR_MGMT_2 0x87 → PWR_MGMT_1 0x28; back: PWR_MGMT_2 0
+→ PWR_MGMT_1 0x01 → INT_ENABLE 1. BMP280: each cycle reads the forced conversion started one cycle
+earlier and starts the next. Light sleep until the next 100 ms boundary (absolute deadline), GPIO
+LOW-level wake on GPIO4|5, only when the button decoder is idle.
+Predictions: lat_us in standby (b) "7 ms + up to 100 ms" → measured 7.66–7.72 ms (CQ3 material);
+LEDs in standby "green normal, blue dark" → green normal (after the LED fix), blue dark.
+
+| Item | Target | Measured | |
+|---|---|---|---|
+| MPU cycle mode | pwr_mgmt_1=0x28 pwr_mgmt_2=0x87 | 0x28 / 0x87 on every entry | ✅ |
+| BMP280 | mode=forced | ctrl_meas=0x25 err=ESP_OK | ✅ |
+| Rate | cycles/s=10 ± 1 | 10 in 97/97 standby lines | ✅ |
+| Wake causes | TIMER ≈ 10/s, GPIO on every press | TIMER=10; GPIO 29/30 (1 press in the awake time) | ✅ |
+| lat_us, 20 ACK presses in standby | ≤ 50 000 µs | max 7 720 | ✅ |
+| Green in standby | 2.00 ± 0.1 s | 100 ms ON / 2000 ms period (pin log), by eye OK | ✅ |
+| Shake in standby | ALARM < 1 s, samples=1000, no sleep lines | NORMAL->ALARM 577 mg; samples=1001/1002; no standby lines | ✅ |
+| Taps in standby (100 ms window) | no level change | 20/20 stayed STANDBY (500 ms window: tap 7/9 left) | ✅ |
+| 10 toggles | lost ≤ 2 per transition, i2c_err=0 | lost=0 ×10, i2c_err=0 | ✅ |
+| Resume time | | 2.13–2.28 ms | |
+| CPU awake in standby | | 1.56 s of 28.1 s ≈ 5.5 % (RTOS tick vs esp_timer) | |
+
+lost=0 (not 1–2) because the sampler restarts its dt baseline on resume. dt_max 1049–1050 µs in the
+first second after each resume (else ≤ 1001): one long interval, at the §9 limit; check in T17.
+Debugging: green looked dark in standby → watched 0 flashes → no-sleep build still dark → pin-write
+log showed 100/2000 ms correct → the green LED was loose (hardware). Touching the BMP280 gave one
+I2C fault (temp_err=8 in one second), not a firmware fault. Control stack_free 700 B (was 972).
+
+### Control questions
+
+Deferred to the end of the project (learner's decision, 2026-11-29).

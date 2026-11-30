@@ -70,6 +70,7 @@ static portMUX_TYPE s_edge_lock = portMUX_INITIALIZER_UNLOCKED;
 static hal_gpio_edge_t s_edge;
 static bool s_edge_pending;
 static TaskHandle_t s_edge_task;
+static int s_edge_gpio = -1; /* the data-ready pin, for hal_gpio_int_enable() (T15) */
 
 /* IRAM_ATTR: the code sits in internal RAM, so the ISR runs even while the flash cache is off (a
  * flash write) and never waits for a cache miss. Everything it calls must be in IRAM too:
@@ -130,7 +131,22 @@ esp_err_t hal_gpio_edge_start(int gpio, void *notify_task)
         return err;
     }
     /* Registers edge_isr for this pin and enables its interrupt on the service's core. */
-    return gpio_isr_handler_add((gpio_num_t)gpio, edge_isr, NULL);
+    err = gpio_isr_handler_add((gpio_num_t)gpio, edge_isr, NULL);
+    if (err == ESP_OK) {
+        s_edge_gpio = gpio;
+    }
+    return err;
+}
+
+esp_err_t hal_gpio_int_enable(bool on)
+{
+    if (s_edge_gpio < 0) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    /* Only the interrupt enable bit changes; the handler stays registered, so turning it back on
+     * costs no allocation (§9: no malloc in the steady state). gpio_intr_enable() also routes the
+     * interrupt to the core that installed the service, the sampler's core 1. */
+    return on ? gpio_intr_enable((gpio_num_t)s_edge_gpio) : gpio_intr_disable((gpio_num_t)s_edge_gpio);
 }
 
 void hal_gpio_edge_get(hal_gpio_edge_t *out)

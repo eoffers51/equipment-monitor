@@ -1,0 +1,615 @@
+<title>T15 Standby Light Sleep</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: one reading column, same look as T06-T14; ideas -> done when -> the 100 ms cycle -> two clocks -> registers -> press in sleep -> what pauses -> no sleep in alarm -> plan -> predict -> your turn */
+:root {
+  --bg: #f3f5f8; --panel: #ffffff; --fg: #18202b; --muted: #5a6676; --line: #d5dbe4;
+  --accent: #1f4fa8; --accent-soft: #e3ebf8; --hot: #b45a00; --hot-soft: #fbeedd; --ok: #1d7a46; --ok-soft: #e1f2e8;
+  --bus: #6b3fa0; --bus-soft: #efe6f8; --alarm: #b3261e; --alarm-soft: #fbe4e2; --led-off: #e3e6ea; --warn: #b38600;
+  --sleep: #dfe5f0;
+  --display: "Space Grotesk", "Segoe UI", sans-serif; --body: "IBM Plex Sans", "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0f141b; --panel: #171e28; --fg: #e3e8ef; --muted: #96a2b3; --line: #2b3646;
+  --accent: #7ea6ef; --accent-soft: #1c2a43; --hot: #f0a04b; --hot-soft: #3a2a17; --ok: #5cc98a; --ok-soft: #173326;
+  --bus: #b892ec; --bus-soft: #2c2140; --alarm: #ff8a80; --alarm-soft: #3d1e1c; --led-off: #2a323d; --warn: #e8c14a; --sleep: #1e2738; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #0f141b; --panel: #171e28; --fg: #e3e8ef; --muted: #96a2b3; --line: #2b3646;
+  --accent: #7ea6ef; --accent-soft: #1c2a43; --hot: #f0a04b; --hot-soft: #3a2a17; --ok: #5cc98a; --ok-soft: #173326;
+  --bus: #b892ec; --bus-soft: #2c2140; --alarm: #ff8a80; --alarm-soft: #3d1e1c; --led-off: #2a323d; --warn: #e8c14a; --sleep: #1e2738; color-scheme: dark }
+* { box-sizing: border-box; min-width: 0; }
+body { background: var(--bg); color: var(--fg); font: 16px/1.55 var(--body); overflow-x: clip; }
+.wrap { max-width: 920px; margin: 0 auto; padding-block: 32px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 28px; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; }
+h1 { font-size: 2rem; line-height: 1.1; } h2 { font-size: 1.35rem; } h3 { font-size: 1.05rem; }
+p { margin: 0; max-width: 68ch; }
+ul, ol { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 6px; }
+.eyebrow { font: 600 .8rem var(--mono); color: var(--accent); }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 22px; display: flex; flex-direction: column; gap: 14px; }
+code, .mono { font-family: var(--mono); font-size: .92em; overflow-wrap: anywhere; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; font-variant-numeric: tabular-nums; width: 100%; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: .82rem; color: var(--muted); font-weight: 600; }
+.note { color: var(--muted); font-size: .9rem; }
+.concepts { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.concept { border: 1px solid var(--line); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 6px; }
+.concept b { font-family: var(--display); font-size: 1.02rem; }
+.done ul { padding-left: 1.6em; }
+.done li { list-style: none; position: relative; }
+.done li::before { content: ""; position: absolute; left: -1.5em; top: .3em; width: .9em; height: .9em; border: 2px solid var(--accent); border-radius: 3px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.btn { font: 500 .88rem var(--mono); border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 6px; padding: 8px 12px; min-height: 40px; cursor: pointer; }
+.btn:hover { border-color: var(--fg); }
+.btn.ev { border-color: var(--accent); color: var(--accent); }
+.btn.rs { border-color: var(--ok); color: var(--ok); }
+.btn.bad { border-color: var(--alarm); color: var(--alarm); }
+.btn.hot { border-color: var(--hot); color: var(--hot); }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--hot); outline-offset: 2px; }
+label { font-size: .95rem; display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+select { font: .9rem var(--mono); border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 6px; padding: 6px 8px; }
+input[type="range"] { width: min(300px, 100%); accent-color: var(--accent); }
+.callout { border-left: 4px solid var(--bus); background: var(--bus-soft); border-radius: 6px; padding: 10px 14px; display: flex; flex-direction: column; gap: 4px; }
+.statusbar { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
+.stat > span { font-size: .8rem; color: var(--muted); }
+.stat b { font: 600 1.02rem var(--mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.logbox { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: .8rem/1.6 var(--mono); height: 12em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.logbox .e { color: var(--alarm); font-weight: 600; } .logbox .b { color: var(--ok); font-weight: 600; } .logbox .s { color: var(--muted); } .logbox .z { color: var(--accent); }
+.predict { border: 2px solid var(--hot); background: var(--hot-soft); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+.canvas-box { border: 1px solid var(--line); border-radius: 8px; background: var(--bg); overflow: hidden; }
+canvas { display: block; width: 100%; height: 190px; }
+.fig { position: relative; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.fig > svg { display: block; width: 100%; }
+svg text { fill: var(--fg); font-family: var(--mono); font-size: 13px; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
+svg .mut { fill: var(--muted); }
+figure { margin: 0; display: flex; flex-direction: column; gap: 8px; }
+figcaption { color: var(--muted); font-size: .9rem; }
+.formula { font-family: var(--mono); font-size: .88rem; border-left: 3px solid var(--accent); padding: 6px 12px; display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; }
+.turn { border: 2px dashed var(--accent); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+/* the 100 ms bar */
+.cycbar { display: flex; height: 44px; border-radius: 6px; overflow: hidden; border: 1px solid var(--line); font: 600 .85rem var(--mono); }
+.cycbar > div { display: flex; align-items: center; justify-content: center; white-space: nowrap; overflow: hidden; }
+.cyc-awake { background: var(--hot-soft); color: var(--hot); border-right: 2px solid var(--hot); }
+.cyc-sleep { background: var(--sleep); color: var(--accent); }
+.cycaxis { display: flex; justify-content: space-between; font: .8rem var(--mono); color: var(--muted); }
+.stations { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; counter-reset: st; }
+.station { border: 1px solid var(--line); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 4px; transition: background .2s, border-color .2s; }
+.station::before { counter-increment: st; content: counter(st); font: 700 .85rem var(--mono); color: var(--muted); }
+.station b { font-size: .95rem; }
+.station span { font-size: .85rem; color: var(--muted); }
+.station.on { background: var(--accent-soft); border-color: var(--accent); }
+.station.zz.on { background: var(--sleep); }
+/* register bits */
+.reg { display: flex; flex-direction: column; gap: 6px; }
+.bits { border-collapse: separate; border-spacing: 3px; width: auto; min-width: 100%; }
+.bits th { font: 500 .78rem var(--mono); color: var(--muted); text-align: center; padding: 2px 3px; border: 0; vertical-align: bottom; }
+.bits td { border: 1px solid var(--line); border-radius: 4px; text-align: center; font: 600 .95rem var(--mono); padding: 5px 0; min-width: 2.2em; }
+.bits td.lab { border: 0; text-align: left; font: 500 .85rem var(--body); color: var(--muted); padding-right: 6px; white-space: nowrap; }
+.bits td.hex { border: 0; text-align: left; white-space: nowrap; padding-left: 8px; }
+.bits td.one { background: var(--accent-soft); color: var(--accent); }
+.bits td.chg { outline: 2px solid var(--hot); outline-offset: -2px; }
+/* ages row */
+.ages { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 4px; }
+.age { border: 1px solid var(--line); border-radius: 5px; text-align: center; font: 600 .85rem var(--mono); padding: 4px 0; font-variant-numeric: tabular-nums; }
+.age.new { background: var(--ok-soft); color: var(--ok); border-color: var(--ok); }
+.age.old { background: var(--bg); color: var(--muted); border-style: dashed; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: .85rem; color: var(--muted); }
+.sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 5px; }
+.paused { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.paused > div { border: 1px solid var(--line); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+.paused h3 { font-size: 1rem; }
+.led { width: 22px; height: 22px; border-radius: 50%; background: var(--led-off); border: 2px solid var(--c); flex: none; }
+.led.lit { background: var(--c); box-shadow: 0 0 12px var(--c); }
+.ledrow { display: flex; gap: 10px 18px; align-items: center; flex-wrap: wrap; font-size: .9rem; }
+.ledrow > span { display: inline-flex; gap: 6px; align-items: center; }
+.chip { display: inline-block; padding: 2px 10px; border-radius: 12px; font: 600 .88rem var(--mono); }
+.chip.zz { background: var(--sleep); color: var(--accent); } .chip.act { background: var(--alarm-soft); color: var(--alarm); }
+@media (max-width: 600px) { section { padding: 16px; } .ages { grid-template-columns: repeat(5, minmax(0, 1fr)); } h1 { font-size: 1.7rem; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<div class="wrap">
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="eyebrow">Equipment Health Monitor · Phase 7 · T15</span>
+  <h1>Standby: sample, then sleep until the next 100 ms</h1>
+  <p>In standby the device does one short burst of work every 100 ms and sleeps the rest of the time. The sensors save power too: the MPU-6050 wakes itself for one sample now and then, and the BMP280 makes one conversion only when asked. A button still wakes the chip at once. An alarm stops the sleeping.</p>
+</header>
+
+<section>
+  <h2>Three new ideas</h2>
+  <div class="concepts">
+    <div class="concept"><b>Light sleep</b><span>The CPU clocks stop, but RAM keeps everything. When the chip wakes, your code continues on the line after <code>esp_light_sleep_start()</code>.</span></div>
+    <div class="concept"><b>Sensor low-power modes</b><span>MPU-6050 <b>cycle mode</b>: it wakes by itself, takes one accel sample and sleeps again. BMP280 <b>forced mode</b>: one conversion on request, then it goes back to sleep by itself.</span></div>
+    <div class="concept"><b>Wake sources</b><span>Things that end a sleep. Here there are two: a timer (the rest of the 100 ms) and a low level on a button pin (GPIO4 or GPIO5).</span></div>
+  </div>
+</section>
+
+<section class="done">
+  <h2>Done when</h2>
+  <ul>
+    <li>Log in standby: <code>mpu6050: pwr_mgmt_1=0x28 pwr_mgmt_2=0x87</code>, <code>bmp280: mode=forced</code>, <code>standby: cycles/s=10 ± 1</code>, <code>sleep: wake=TIMER</code> about 10 times per second, and <code>wake=GPIO</code> on every press.</li>
+    <li><code>lat_us</code> max over 20 presses in standby ≤ 50 000. The green LED keeps its 2.00 ± 0.1 s pattern.</li>
+    <li>Shake in standby: <code>vib NORMAL->ALARM</code> within 1 s, the state goes to <code>ALARM</code>, the stats line shows <code>samples=1000</code> again, and <code>sleep:</code> lines stop until the alarm is acknowledged and cleared.</li>
+    <li>10 active/standby toggles: <code>lost</code> grows by ≤ 2 per transition (you explain the number), <code>i2c_err=0</code>.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>1. One standby cycle: 100 ms</h2>
+  <p>The control task owns the cycle (ADR-004). The sampler task is parked: its interrupt is off, and its wait times out every 100 ms.</p>
+  <figure>
+    <div class="cycbar" aria-label="One 100 ms cycle: a short awake part, then light sleep">
+      <div class="cyc-awake" style="width:14%">awake</div>
+      <div class="cyc-sleep" style="width:86%">light sleep until the next 100 ms boundary</div>
+    </div>
+    <div class="cycaxis"><span>0 ms</span><span>50 ms</span><span>100 ms</span></div>
+    <figcaption>The awake part is drawn wider than it may be. Its real length is one of the numbers you will measure.</figcaption>
+  </figure>
+  <div class="stations" id="stations">
+    <div class="station"><b>Wake</b><span>timer, or a button pin went low</span></div>
+    <div class="station"><b>Start BMP280</b><span>write <code>0xF4 = 0x25</code> (forced). It converts for about 6 ms.</span></div>
+    <div class="station"><b>Read MPU-6050</b><span>the latest accel sample (6 bytes from <code>0x3B</code>)</span></div>
+    <div class="station"><b>Read BMP280</b><span>after the conversion is done</span></div>
+    <div class="station"><b>Analysis</b><span>10 Hz input, 500 ms window, thresholds</span></div>
+    <div class="station"><b>FSM, LEDs, log</b><span>same code as in active mode</span></div>
+    <div class="station zz"><b>Light sleep</b><span>arm both wake sources, sleep the rest of the 100 ms</span></div>
+  </div>
+  <p class="note">About 6 ms: the BMP280 conversion with <code>osrs_t ×1</code>, <code>osrs_p ×1</code> (datasheet: 5.5 ms typical, 6.4 ms max). In T05 your chip gave one reading per 6 ms in normal mode.</p>
+  <h3>The IDF calls (v6.1.1)</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Call</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td><code>esp_sleep_enable_timer_wakeup(us)</code></td><td>Wake after <code>us</code> microseconds: the rest of this 100 ms.</td></tr>
+      <tr><td><code>gpio_wakeup_enable(pin, GPIO_INTR_LOW_LEVEL)</code></td><td>Mark a pin as a wake pin. Light sleep accepts only level modes, not edges.</td></tr>
+      <tr><td><code>esp_sleep_enable_gpio_wakeup()</code></td><td>Turn on GPIO as a wake source (once for all marked pins).</td></tr>
+      <tr><td><code>esp_light_sleep_start()</code></td><td>Sleep now. Returns after the wake.</td></tr>
+      <tr><td><code>esp_sleep_get_wakeup_causes()</code></td><td>Why did it wake? A bit mask: test <code>causes &amp; BIT(ESP_SLEEP_WAKEUP_GPIO)</code>. The old singular <code>..._cause()</code> is deprecated.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <h2>2. Two clocks that do not know each other</h2>
+  <p>The MPU-6050 has its own clock. In cycle mode it wakes at the <code>LP_WAKE_CTRL</code> rate, takes one sample and sleeps. The ESP32 wakes every 100 ms and reads whatever sample is in the registers. Each line shows which sample a read gets. Move the slider and watch how old that sample is.</p>
+  <div class="row">
+    <label for="rate">MPU wake rate <b id="rate-v" class="mono">20 Hz</b>
+      <input type="range" id="rate" min="0" max="3" step="1" value="2" aria-describedby="rate-n"></label>
+    <span class="note" id="rate-n">The only choices: 1.25, 5, 20 or 40 Hz. There is no 10 Hz.</span>
+  </div>
+  <div class="row">
+    <label for="phase">MPU first wake at <b id="phase-v" class="mono">20 ms</b>
+      <input type="range" id="phase" min="0" max="49" step="1" value="20"></label>
+    <label><input type="checkbox" id="drift" checked> MPU clock 1 % slow (a made-up drift, so you can see it move)</label>
+  </div>
+  <div class="row">
+    <button class="btn" id="c-pause">Pause</button>
+    <button class="btn rs" id="c-reset">Start again</button>
+  </div>
+  <div class="fig" id="clk-fig"><svg id="clk" height="210" role="img" aria-label="Timeline of the last 2 seconds: MPU wake marks on top, ESP32 reads every 100 ms below, lines from each read to the sample it gets"></svg></div>
+  <div class="legend">
+    <span><i class="sw" style="background:var(--bus)"></i>MPU takes a sample</span>
+    <span><i class="sw" style="background:var(--hot)"></i>ESP32 awake, reads</span>
+    <span><i class="sw" style="background:var(--sleep);border:1px solid var(--line)"></i>ESP32 in light sleep</span>
+    <span><i class="sw" style="background:var(--ok)"></i>read got a new sample</span>
+    <span><i class="sw" style="border:1px dashed var(--muted)"></i>read got the same sample as the read before</span>
+  </div>
+  <h3>Age of the sample at the last 20 reads (ms)</h3>
+  <div class="ages" id="ages" aria-live="off"></div>
+  <div class="statusbar">
+    <div class="stat"><span>MPU period</span><b id="c-per">50 ms</b></div>
+    <div class="stat"><span>ESP32 period</span><b>100 ms</b></div>
+    <div class="stat"><span>oldest sample read</span><b id="c-max">-</b></div>
+    <div class="stat"><span>youngest sample read</span><b id="c-min">-</b></div>
+    <div class="stat"><span>reads with a new sample</span><b id="c-new">-</b></div>
+  </div>
+  <p class="note">The counters cover every read since you last changed a setting. Age = read time − time of the newest MPU sample before it. The read is drawn at the start of the cycle; the real read comes a little later, after the BMP280 trigger.</p>
+</section>
+
+<section>
+  <h2>3. The registers, bit by bit</h2>
+  <p>Orange frames mark the bits that change between active mode (today) and standby. <code>PWR_MGMT_2</code> follows the rate slider in section 2.</p>
+  <div id="regs" style="display:flex;flex-direction:column;gap:18px"></div>
+  <div class="callout">
+    <b>Also on the way into standby</b>
+    <span>The data-ready interrupt goes off: <code>INT_ENABLE</code> (<code>0x38</code>) <code>0x01 → 0x00</code>, and the GPIO10 interrupt is disabled. Otherwise the MPU's own wakes would notify the parked sampler. On the way back, both go on again and the sampler is re-armed.</span>
+  </div>
+</section>
+
+<section>
+  <h2>4. A button press while the chip sleeps</h2>
+  <p>The press pulls GPIO4 or GPIO5 low. That is a wake source, so the sleep ends. Then the chain from active mode runs again: the 1 kHz tick samples the pin, the decoder debounces, the control task sets the LED. Press the button a few times. Each press lands at a random moment of the sleep.</p>
+  <div class="row">
+    <button class="btn ev" id="p-press">Press ACK now (random moment)</button>
+    <span class="mono" id="p-at">-</span>
+  </div>
+  <div class="fig" id="press-fig"><svg id="press" height="250" role="img" aria-label="Top: the 100 ms cycle with the press. Bottom: the steps after the press until the LED reacts"></svg></div>
+  <div class="ledrow"><span><i class="led" id="p-led" style="--c:var(--ok)"></i>green LED (press feedback)</span><span class="note" id="p-step">-</span></div>
+  <div class="scroll"><table>
+    <thead><tr><th>Step</th><th>What happens</th><th>Time</th></tr></thead>
+    <tbody>
+      <tr><td>A</td><td>The chip leaves light sleep: clocks start again, the code continues after <code>esp_light_sleep_start()</code>.</td><td class="mono">? (not measured yet)</td></tr>
+      <tr><td>B</td><td>The 1 kHz button tick (gptimer) was paused in the middle of a period. It runs on, and its next interrupt sees the pin low.</td><td class="mono" id="p-b">0 to 1 ms</td></tr>
+      <tr><td>C</td><td>Debounce, FSM, LED, the same path as in active mode.</td><td class="mono">7.0 ms (T10 <code>lat_led_us</code>), 7.7 ms since T13</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">A is drawn with a fixed width and a "?". C uses your own active-mode numbers.</p>
+</section>
+
+<section>
+  <h2>5. What pauses in light sleep</h2>
+  <div class="paused">
+    <div>
+      <h3>Stops</h3>
+      <ul>
+        <li>Both CPU cores: no code runs, no interrupt is served.</li>
+        <li>The FreeRTOS tick.</li>
+        <li>The clocks of the digital peripherals. Your gptimer button tick pauses mid-count.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Keeps running</h3>
+      <ul>
+        <li>RAM keeps its contents: variables, task stacks, queues.</li>
+        <li>The RTC timer. It ends the sleep after the rest of the 100 ms.</li>
+        <li>The wake logic on GPIO4 and GPIO5.</li>
+        <li>The sensors: they run on their own clocks.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="turn">
+    <b>Your turn</b>
+    <span>Look at the "Stops" list. Which part of this firmware is still busy, or still counting, at the moment you call <code>esp_light_sleep_start()</code>? Name one thing that would go wrong. Hint: think about the UART and the watchdog.</span>
+  </div>
+</section>
+
+<section>
+  <h2>6. No sleep during an alarm (§8)</h2>
+  <p>Only <code>STANDBY</code> sleeps. A warning or alarm level in standby switches to the active path at once: sensors active, <code>INT_ENABLE</code> on, sampler re-armed, 1 kHz. Try it below. Your fsm.md decides what each button does.</p>
+  <div class="row">
+    <button class="btn bad" id="f-a">Shake hard: level ALARM</button>
+    <button class="btn hot" id="f-w">Shake a little: level WARNING</button>
+    <button class="btn rs" id="f-n">Calm: level NORMAL</button>
+  </div>
+  <div class="row">
+    <button class="btn ev" id="f-ack">ACK short</button>
+    <button class="btn ev" id="f-mode">MODE short</button>
+    <label>Speed <select id="f-speed"><option value="1">1× (real time)</option><option value="0.25" selected>0.25×</option></select></label>
+  </div>
+  <div class="statusbar">
+    <div class="stat"><span>state</span><b id="f-st">STANDBY</b></div>
+    <div class="stat"><span>CPU between samples</span><b id="f-cpu">-</b></div>
+    <div class="stat"><span>samples in the last 1 s</span><b id="f-smp">-</b></div>
+    <div class="stat"><span><code>sleep:</code> lines in the last 1 s</span><b id="f-slp">-</b></div>
+  </div>
+  <div class="canvas-box"><canvas id="fcv" aria-label="The last 2 seconds: sample marks and sleep bands"></canvas></div>
+  <div class="legend">
+    <span><i class="sw" style="background:var(--hot)"></i>one standby sample</span>
+    <span><i class="sw" style="background:var(--sleep);border:1px solid var(--line)"></i>light sleep</span>
+    <span><i class="sw" style="background:var(--alarm)"></i>1 kHz samples, no sleep</span>
+  </div>
+  <div class="ledrow">
+    <span><i class="led" id="l-g" style="--c:var(--ok)"></i>green</span>
+    <span><i class="led" id="l-y" style="--c:var(--warn)"></i>yellow</span>
+    <span><i class="led" id="l-r" style="--c:var(--alarm)"></i>red</span>
+  </div>
+  <div class="logbox" id="flog" aria-live="off"></div>
+  <p class="note">Log lines are shaped like the Done-when lines; your exact text may differ. Here the level changes at once. On the bench it comes from the 10 Hz analysis, and the Done-when list allows up to 1 s. After ACK and a calm level the device is in <code>NORMAL</code> and stays active until you press MODE (ADR-004).</p>
+</section>
+
+<section>
+  <h2>7. Plan: checkpoints</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>#</th><th>Do</th><th>You should see</th><th>Likely failure</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>Driver functions: MPU cycle mode / active, BMP280 forced read / sleep; read back <code>PWR_MGMT_1/2</code></td><td><code>pwr_mgmt_1=0x28 pwr_mgmt_2=0x87</code></td><td>INT still enabled: the parked sampler keeps getting woken</td></tr>
+      <tr><td>2</td><td><code>hal_sleep_light_until(deadline_us, gpio_mask)</code> in board_hal</td><td><code>sleep: wake=TIMER</code> about 10 per second</td><td>A deadline already in the past: the sleep time becomes 0 or a huge number</td></tr>
+      <tr><td>3</td><td>Standby loop in the control task: cycle, analysis at 10 Hz / 500 ms</td><td><code>standby: cycles/s=10 ± 1</code></td><td>Analysis still set up for 1 kHz: windows never complete</td></tr>
+      <tr><td>4</td><td>Leaving standby: MODE short or a W/A level; sensors and sampler back</td><td><code>samples=1000</code> again, no <code>sleep:</code> lines</td><td><code>lost</code> jumps by much more than 2 per toggle</td></tr>
+      <tr><td>5</td><td>Bench: 60 s at rest, 20 presses, a 2 s shake, 10 toggles</td><td>The Done-when list</td><td>A press that does not wake the chip: check the wake mask</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="predict">
+  <h2>Predict first</h2>
+  <p>You press ACK while the chip is in light sleep. Your log prints <code>lat_us</code> for that press. Will it be about the same as in active mode (7.7 ms), clearly bigger, or smaller? Which of the steps A, B and C in section 4 does it include? Write your answer down before the bench run.</p>
+</section>
+
+<section class="turn">
+  <h2>Your turn (control questions, for the end of the project)</h2>
+  <ul>
+    <li>CQ1: In section 2, whose clock decides when a read happens? Set the rate to 20 Hz, then to 5 Hz, with the drift on. Compare the oldest age and the green cells. What would a 10 Hz analysis get at each rate?</li>
+    <li>CQ2: Use the two lists in section 5. Then look at your own code: what is in progress or counting just before the sleep call? Think about the UART and the watchdog.</li>
+    <li>CQ3: Use the picture in section 4. Which steps happen before the tick ISR sees the button? Then look at your bench log around one standby press: which line or number tells you about those steps?</li>
+  </ul>
+</section>
+
+</div>
+
+<script>
+{
+  "use strict";
+
+  /*MODEL-START*/
+  var RATES = [{ hz: "1.25", p: 800, bits: 0 }, { hz: "5", p: 200, bits: 1 }, { hz: "20", p: 50, bits: 2 }, { hz: "40", p: 25, bits: 3 }];
+  var CYCLE = 100;
+  /* MPU sample n is taken at phase + n * period (period stretched by the drift factor) */
+  function mpuPeriod(rate, drift) { return RATES[rate].p * (drift ? 1.01 : 1); }
+  function latestSample(t, phase, per) { return phase + Math.floor((t - phase) / per) * per; }
+  /* the ESP32 read at cycle k (time k*100 ms): which sample, how old, new or a repeat */
+  function readAt(k, phase, per) {
+    var t = k * CYCLE, s = latestSample(t, phase, per), sp = latestSample(t - CYCLE, phase, per);
+    return { t: t, s: s, age: t - s, isNew: Math.abs(s - sp) > 1e-6 };
+  }
+  function pwrMgmt2(rate) { return (RATES[rate].bits << 6) | 0x07; }
+  /* fsm.md subset: only the cells this section uses */
+  var FSM = {
+    STANDBY: { W: "WARNING", A: "ALARM", MODE: "NORMAL" },
+    NORMAL: { W: "WARNING", A: "ALARM", MODE: "STANDBY" },
+    WARNING: { N: "NORMAL", A: "ALARM" },
+    ALARM: { N: "NORMAL", W: "WARNING", ACK: "ALARM_ACK" },
+    ALARM_ACK: { N: "NORMAL", A: "ALARM" }
+  };
+  function fsmNext(st, ev) { return FSM[st][ev] || null; }
+  function sleeps(st) { return st === "STANDBY"; }
+  /*MODEL-END*/
+
+  var $ = function (id) { return document.getElementById(id); };
+  var reduce = false;
+  try { reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { reduce = false; }
+  function css(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+  function esc(x) { return String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
+
+  /* ---------- section 1: stations walk ---------- */
+  var stEls = Array.prototype.slice.call(document.querySelectorAll("#stations .station")), stI = 0;
+  function stationTick() { stEls.forEach(function (el, i) { el.classList.toggle("on", i === stI); }); stI = (stI + 1) % stEls.length; }
+  if (!reduce) setInterval(stationTick, 900);
+
+  /* ---------- section 2: two clocks ---------- */
+  var clk = { t: 0, rate: 2, phase: 20, drift: true, paused: false, stats: null };
+  function clkReset() { clk.t = 0; clk.stats = { max: -1, min: 1e9, nNew: 0, n: 0, lastK: -1 }; }
+  clkReset();
+  var WIN = 2000;
+  function clkAdvance(dt) {
+    if (clk.paused) return;
+    clk.t += dt;
+    var per = mpuPeriod(clk.rate, clk.drift), kNow = Math.floor(clk.t / CYCLE);
+    for (var k = clk.stats.lastK + 1; k <= kNow; k++) {
+      var r = readAt(k, clk.phase, per), st = clk.stats;
+      st.n++; if (r.isNew) st.nNew++;
+      st.max = Math.max(st.max, r.age); st.min = Math.min(st.min, r.age);
+      st.lastK = k;
+    }
+  }
+  function clkDraw() {
+    var svg = $("clk"), W = svg.clientWidth || 600, H = 210;
+    var per = mpuPeriod(clk.rate, clk.drift), t1 = Math.max(clk.t, WIN), t0 = t1 - WIN;
+    var L = W < 520 ? 52 : 70, R = W - 10, X = function (t) { return L + (t - t0) / WIN * (R - L); };
+    var yM = 46, yE = 140, h = [];
+    h.push('<text x="6" y="' + (yM + 4) + '">MPU</text><text x="6" y="' + (yE + 4) + '">ESP32</text>');
+    h.push('<line x1="' + L + '" y1="' + yM + '" x2="' + R + '" y2="' + yM + '" style="stroke:var(--line)"/>');
+    /* sleep bands */
+    for (var k = Math.floor(t0 / CYCLE); k * CYCLE <= t1; k++) {
+      var a = Math.max(k * CYCLE, t0), b = Math.min((k + 1) * CYCLE, t1);
+      if (b <= a) continue;
+      h.push('<rect x="' + X(a) + '" y="' + (yE - 14) + '" width="' + Math.max(0, X(b) - X(a)) + '" height="28" style="fill:var(--sleep)"/>');
+    }
+    /* MPU samples */
+    var n0 = Math.floor((t0 - clk.phase) / per);
+    for (var n = n0; ; n++) {
+      var s = clk.phase + n * per; if (s > t1) break; if (s < t0) continue;
+      h.push('<rect x="' + (X(s) - 2) + '" y="' + (yM - 12) + '" width="4" height="24" rx="2" style="fill:var(--bus)"/>');
+    }
+    /* reads + links */
+    for (k = Math.ceil(t0 / CYCLE); k * CYCLE <= t1; k++) {
+      var r = readAt(k, clk.phase, per);
+      h.push('<rect x="' + (X(r.t) - 2) + '" y="' + (yE - 16) + '" width="5" height="32" rx="2" style="fill:var(--hot)"/>');
+      if (r.s >= t0 - per) {
+        var col = r.isNew ? "var(--ok)" : "var(--muted)", dash = r.isNew ? "" : "stroke-dasharray:4 4;";
+        h.push('<line x1="' + X(Math.max(r.s, t0)) + '" y1="' + (yM + 12) + '" x2="' + X(r.t) + '" y2="' + (yE - 16) + '" style="stroke:' + col + ';stroke-width:1.6;' + dash + '"/>');
+      }
+    }
+    /* axis */
+    var step = W < 520 ? 500 : 200;
+    for (var g = Math.ceil(t0 / step) * step; g <= t1; g += step) {
+      h.push('<line x1="' + X(g) + '" y1="' + (H - 34) + '" x2="' + X(g) + '" y2="' + (H - 28) + '" style="stroke:var(--muted)"/><text x="' + (X(g) - 14) + '" y="' + (H - 12) + '" class="mut">' + (g / 1000).toFixed(1) + ' s</text>');
+    }
+    svg.innerHTML = h.join("");
+    /* ages row: last 20 reads */
+    var kLast = Math.floor(clk.t / CYCLE), cells = [];
+    for (k = kLast - 19; k <= kLast; k++) {
+      if (k < 0) { cells.push('<div class="age old">-</div>'); continue; }
+      var rr = readAt(k, clk.phase, per);
+      cells.push('<div class="age ' + (rr.isNew ? "new" : "old") + '">' + Math.round(rr.age) + '</div>');
+    }
+    $("ages").innerHTML = cells.join("");
+    var st = clk.stats;
+    $("c-per").textContent = Math.round(per * 10) / 10 + " ms";
+    $("c-max").textContent = st.n ? Math.round(st.max) + " ms" : "-";
+    $("c-min").textContent = st.n ? Math.round(st.min) + " ms" : "-";
+    $("c-new").textContent = st.n ? st.nNew + " of " + st.n : "-";
+  }
+  function clkSettings() {
+    clk.rate = parseInt($("rate").value, 10);
+    var p = RATES[clk.rate].p, ph = $("phase");
+    ph.max = String(p - 1); if (parseInt(ph.value, 10) > p - 1) ph.value = String(p - 1);
+    clk.phase = parseInt(ph.value, 10); clk.drift = $("drift").checked;
+    $("rate-v").textContent = RATES[clk.rate].hz + " Hz"; $("phase-v").textContent = clk.phase + " ms";
+    clkReset(); clkAdvance(reduce ? WIN : 0); regsDraw(); clkDraw();
+  }
+  $("rate").oninput = clkSettings; $("phase").oninput = clkSettings; $("drift").onchange = clkSettings;
+  $("c-pause").onclick = function () { clk.paused = !clk.paused; this.textContent = clk.paused ? "Run" : "Pause"; };
+  $("c-reset").onclick = function () { clkReset(); clkDraw(); };
+
+  /* ---------- section 3: registers ---------- */
+  var REGS = [
+    { name: "PWR_MGMT_1", addr: "0x6B", bits: ["DEVICE_RESET", "SLEEP", "CYCLE", "-", "TEMP_DIS", "CLKSEL2", "CLKSEL1", "CLKSEL0"],
+      rows: function () { return [["active (today)", 0x01], ["standby", 0x28]]; },
+      text: "Standby: CYCLE = 1 and SLEEP = 0 (cycle mode, not full sleep), TEMP_DIS = 1 (no temperature). CLKSEL goes from 1 (X-gyro PLL) to 0 (internal 8 MHz), because the gyro is off." },
+    { name: "PWR_MGMT_2", addr: "0x6C", bits: ["LP_WAKE1", "LP_WAKE0", "STBY_XA", "STBY_YA", "STBY_ZA", "STBY_XG", "STBY_YG", "STBY_ZG"],
+      rows: function () { return [["active (today)", 0x00], ["standby", pwrMgmt2(clk.rate)]]; },
+      text: "" },
+    { name: "BMP280 ctrl_meas", addr: "0xF4", bits: ["osrs_t2", "osrs_t1", "osrs_t0", "osrs_p2", "osrs_p1", "osrs_p0", "mode1", "mode0"],
+      rows: function () { return [["active (today): normal", 0x27], ["standby: start one", 0x25], ["standby: between", 0x24]]; },
+      text: "osrs_t = 001 and osrs_p = 001 (×1) stay the same. Only the mode bits change: 11 normal, 01 forced, 00 sleep. After a forced conversion the chip goes back to sleep by itself." }
+  ];
+  function bin8(v) { var s = v.toString(2); while (s.length < 8) s = "0" + s; return s; }
+  function hex2(v) { return "0x" + (v < 16 ? "0" : "") + v.toString(16).toUpperCase(); }
+  function regsDraw() {
+    var out = REGS.map(function (r) {
+      var rows = r.rows(), base = rows[0][1];
+      var head = '<tr><th></th>' + r.bits.map(function (b, i) { return '<th title="bit ' + (7 - i) + '">' + esc(b) + '<br>' + (7 - i) + '</th>'; }).join("") + '<th></th></tr>';
+      var body = rows.map(function (row) {
+        var v = row[1], b = bin8(v), bb = bin8(base);
+        return '<tr><td class="lab">' + esc(row[0]) + '</td>' + b.split("").map(function (c, i) {
+          return '<td class="' + (c === "1" ? "one" : "") + (c !== bb[i] ? " chg" : "") + '">' + c + '</td>';
+        }).join("") + '<td class="hex">' + hex2(v) + ' = 0b' + b.slice(0, 4) + '_' + b.slice(4) + '</td></tr>';
+      }).join("");
+      var text = r.text;
+      if (r.name === "PWR_MGMT_2") {
+        var v2 = pwrMgmt2(clk.rate);
+        text = "Standby: LP_WAKE_CTRL = " + RATES[clk.rate].bits.toString(2).padStart(2, "0") + " (" + RATES[clk.rate].hz + " Hz, from the slider), STBY_XG/YG/ZG = 1 (gyro off). Accel stays on. The value at " + RATES[clk.rate].hz + " Hz is " + hex2(v2) + "; the task asks for 20 Hz = 0x87.";
+      }
+      return '<div class="reg"><h3>' + esc(r.name) + ' <span class="mono note">(' + r.addr + ')</span></h3><div class="scroll"><table class="bits">' + head + body + '</table></div><p class="note">' + esc(text) + '</p></div>';
+    });
+    $("regs").innerHTML = out.join("");
+  }
+
+  /* ---------- section 4: press during light sleep ---------- */
+  var press = null;
+  function pressDraw(now) {
+    var svg = $("press"), W = svg.clientWidth || 600, H = 250, L = 12, R = W - 12, h = [];
+    var X = function (t) { return L + t / CYCLE * (R - L); }, awake = 14;
+    h.push('<text x="' + L + '" y="18" class="mut">one 100 ms cycle</text>');
+    h.push('<rect x="' + X(0) + '" y="26" width="' + (X(awake) - X(0)) + '" height="26" style="fill:var(--hot-soft);stroke:var(--hot)"/>');
+    h.push('<rect x="' + X(awake) + '" y="26" width="' + (X(CYCLE) - X(awake)) + '" height="26" style="fill:var(--sleep)"/>');
+    h.push('<text x="' + (X(awake) + 8) + '" y="44" style="fill:var(--accent)">light sleep</text>');
+    if (press) {
+      var px = X(press.at);
+      h.push('<line x1="' + px + '" y1="20" x2="' + px + '" y2="70" style="stroke:var(--alarm);stroke-width:2.5"/>');
+      h.push('<text x="' + Math.min(px + 6, R - 90) + '" y="68" style="fill:var(--alarm)">press</text>');
+      /* zoom: A (fixed width, unknown), B (scaled), C (scaled) */
+      var zL = L, zR = R, msW = (zR - zL - 90) / 9, x0 = zL, ya = 120;
+      var segs = [
+        { k: "A", w: 90, fill: "var(--hot-soft)", stroke: "var(--hot)", lab: "A  ?" },
+        { k: "B", w: Math.max(press.b * msW, 3), fill: "var(--bus-soft)", stroke: "var(--bus)", lab: "B" },
+        { k: "C", w: 7.0 * msW, fill: "var(--ok-soft)", stroke: "var(--ok)", lab: "C  7.0 ms" }
+      ];
+      var elapsed = (now - press.t0) / 1000, show = reduce ? 3 : Math.min(3, Math.floor(elapsed / 0.8) + 1);
+      h.push('<path d="M' + px + ',52 L' + zL + ',' + (ya - 8) + ' M' + px + ',52 L' + zR + ',' + (ya - 8) + '" style="stroke:var(--line);fill:none"/>');
+      h.push('<text x="' + zL + '" y="' + (ya - 14) + '" class="mut">after the press (A not to scale)</text>');
+      segs.forEach(function (sg, i) {
+        if (i < show) {
+          h.push('<rect x="' + x0 + '" y="' + ya + '" width="' + sg.w + '" height="34" style="fill:' + sg.fill + ';stroke:' + sg.stroke + ';stroke-width:1.5' + (sg.k === "A" ? ';stroke-dasharray:5 4' : '') + '"/>');
+          var lx = sg.k === "B" ? x0 + sg.w / 2 - 4 : x0 + 8, ly = sg.k === "B" ? ya + 54 : ya + 22;
+          h.push('<text x="' + lx + '" y="' + ly + '">' + sg.lab + '</text>');
+        }
+        x0 += sg.w;
+      });
+      var ledOn = show >= 3 && (reduce || elapsed > 2.6);
+      if (ledOn) h.push('<text x="' + Math.max(zL, x0 - 96) + '" y="' + (ya + 80) + '" style="fill:var(--ok)">LED on ▲</text>');
+      var labels = ["A: the chip wakes up", "B: waiting for the next tick", "C: debounce → FSM → LED"];
+      $("p-step").textContent = ledOn ? "LED reacted" : labels[show - 1];
+      $("p-led").className = "led" + (ledOn ? " lit" : "");
+      h.push('<line x1="' + (zL + 90) + '" y1="' + (H - 26) + '" x2="' + (zL + 90 + msW) + '" y2="' + (H - 26) + '" style="stroke:var(--muted);stroke-width:2"/><text x="' + (zL + 90 + msW + 6) + '" y="' + (H - 21) + '" class="mut">= 1 ms (B and C)</text>');
+    } else {
+      h.push('<text x="' + L + '" y="110" class="mut">Press the button above.</text>');
+    }
+    svg.innerHTML = h.join("");
+  }
+  $("p-press").onclick = function () {
+    var at = 16 + Math.random() * 82, b = Math.random();
+    press = { at: at, b: b, t0: performance.now() };
+    $("p-at").textContent = "press at " + at.toFixed(1) + " ms of the cycle";
+    $("p-b").textContent = b.toFixed(2) + " ms this time (always 0 to 1 ms)";
+  };
+
+  /* ---------- section 6: no sleep in alarm ---------- */
+  var f = { t: 0, st: "STANDBY", lvl: "N", hist: [], log: [], smp: [], slp: [] };
+  var flog = $("flog");
+  function fline(text, cls) {
+    var d = document.createElement("div"); d.textContent = text; if (cls) d.className = cls;
+    flog.appendChild(d); while (flog.childNodes.length > 200) flog.removeChild(flog.firstChild);
+    flog.scrollTop = flog.scrollHeight;
+  }
+  function ts() { return "(" + f.t + ") "; }
+  function fEvent(ev, label) {
+    var nx = fsmNext(f.st, ev);
+    if (!nx) { fline(ts() + "control: " + label + " ignored in " + f.st + " (fsm.md)", "s"); return; }
+    var was = f.st; f.st = nx;
+    fline(ts() + "control: state " + was + "->" + nx + " ev=" + label, "b");
+    if (sleeps(was) && !sleeps(nx)) fline(ts() + "control: rate active: MPU + BMP280 active, INT_ENABLE=0x01, sampler armed, 1 kHz", "e");
+    if (!sleeps(was) && sleeps(nx)) fline(ts() + "control: rate standby: INT off, MPU cycle 20 Hz, BMP280 forced, 10 Hz", "z");
+  }
+  function fLevel(l) {
+    if (l === f.lvl) { fline(ts() + "analysis: level stays " + l + ", no event", "s"); return; }
+    f.lvl = l; fline(ts() + "analysis: vib level -> " + l, "s"); fEvent(l, "LEVEL " + l);
+  }
+  $("f-a").onclick = function () { fLevel("A"); };
+  $("f-w").onclick = function () { fLevel("W"); };
+  $("f-n").onclick = function () { fLevel("N"); };
+  $("f-ack").onclick = function () { fEvent("ACK", "ACK_PRESS"); };
+  $("f-mode").onclick = function () {
+    fEvent("MODE", "MODE_SHORT");
+  };
+  function fStep() {
+    f.t++;
+    var z = sleeps(f.st), sample = !z || f.t % CYCLE === 0;
+    f.hist.push(z ? (sample ? 2 : 1) : 3);
+    if (f.hist.length > 2000) f.hist.shift();
+    if (sample) f.smp.push(f.t);
+    if (z && f.t % CYCLE === 0) { f.slp.push(f.t); fline(ts() + "sleep: wake=TIMER", "z"); }
+    while (f.smp.length && f.smp[0] <= f.t - 1000) f.smp.shift();
+    while (f.slp.length && f.slp[0] <= f.t - 1000) f.slp.shift();
+    if (f.t % 1000 === 0) fline(ts() + "stats: samples=" + f.smp.length + (z ? " standby: cycles/s=" + f.slp.length : ""), "");
+  }
+  var fcv = $("fcv"), fctx = fcv.getContext("2d");
+  function fDraw() {
+    var dpr = window.devicePixelRatio || 1, W = fcv.clientWidth, H = fcv.clientHeight;
+    if (fcv.width !== Math.round(W * dpr) || fcv.height !== Math.round(H * dpr)) { fcv.width = Math.round(W * dpr); fcv.height = Math.round(H * dpr); }
+    fctx.setTransform(dpr, 0, 0, dpr, 0, 0); fctx.clearRect(0, 0, W, H);
+    var L = 8, R = W - 8, n = f.hist.length, X = function (i) { return L + (2000 - n + i) / 2000 * (R - L); };
+    var cSleep = css("--sleep"), cHot = css("--hot"), cAl = css("--alarm"), cMut = css("--muted"), y0 = 34, y1 = 140;
+    fctx.font = "13px " + css("--mono").split(",")[0];
+    for (var i = 0; i < n; i++) {
+      var v = f.hist[i], x = X(i);
+      if (v === 1 || v === 2) { fctx.fillStyle = cSleep; fctx.fillRect(x, y0, (R - L) / 2000 + 0.6, y1 - y0); }
+      if (v === 2) { fctx.fillStyle = cHot; fctx.fillRect(x - 1.5, y0 - 10, 3, y1 - y0 + 20); }
+      if (v === 3) { fctx.fillStyle = cAl; fctx.fillRect(x, y0 + 30, (R - L) / 2000 + 0.6, y1 - y0 - 60); }
+    }
+    fctx.fillStyle = cMut;
+    fctx.fillText("2 s ago", L, H - 10); fctx.fillText("now", R - 30, H - 10);
+  }
+  function fStatus(now) {
+    var z = sleeps(f.st);
+    $("f-st").textContent = f.st;
+    $("f-cpu").innerHTML = z ? '<span class="chip zz">light sleep</span>' : '<span class="chip act">awake</span>';
+    $("f-smp").textContent = String(f.smp.length);
+    $("f-slp").textContent = String(f.slp.length);
+    var t = f.t, g = z ? (t % 2000) < 100 : (t % 1000) < 500;
+    var y = f.st === "WARNING", r = f.st === "ALARM_ACK" || (f.st === "ALARM" && (t % 200) < 100);
+    $("l-g").className = "led" + (g ? " lit" : ""); $("l-y").className = "led" + (y ? " lit" : ""); $("l-r").className = "led" + (r ? " lit" : "");
+  }
+
+  /* ---------- main loop ---------- */
+  var last = performance.now(), facc = 0;
+  function frame(now) {
+    var dt = Math.min(now - last, 100); last = now;
+    clkAdvance(dt * 0.5);
+    facc += dt * parseFloat($("f-speed").value);
+    var k = 0; while (facc >= 1 && k < 400) { fStep(); facc -= 1; k++; }
+    clkDraw(); pressDraw(now); fDraw(); fStatus(now);
+    requestAnimationFrame(frame);
+  }
+  fline("(0) control: state STANDBY (MODE short earlier)", "s");
+  clkSettings(); regsDraw();
+  if (reduce) { clkAdvance(WIN); for (var q = 0; q < 2000; q++) fStep(); stationTick(); }
+  requestAnimationFrame(frame);
+}
+</script>

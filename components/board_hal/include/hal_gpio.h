@@ -52,6 +52,13 @@ typedef struct {
  *  (called twice / ISR service already installed), or another driver error. */
 esp_err_t hal_gpio_edge_start(int gpio, void *notify_task);
 
+/** Standby (T15): switch the data-ready interrupt off (`on` false) or back on. The handler and the
+ *  record stay; edges while it is off are not seen and not counted. Turn it on BEFORE the MPU's
+ *  INT_ENABLE (mpu6050_set_active), so the first rising edge is not missed: the pin is latched and
+ *  never makes another edge until a read clears it.
+ *  Returns ESP_OK, ESP_ERR_INVALID_STATE before hal_gpio_edge_start(), or the driver error. */
+esp_err_t hal_gpio_int_enable(bool on);
+
 /** Copy the ISR's record into `*out` as one consistent set (the ISR cannot run halfway through). */
 void hal_gpio_edge_get(hal_gpio_edge_t *out);
 
