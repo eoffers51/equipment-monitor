@@ -20,6 +20,7 @@
 #include "hal_gpio.h"
 #include "hal_i2c.h"
 #include "hal_ledc.h"
+#include "hal_rtcmem.h"
 #include "hal_sleep.h"
 #include "hal_tick.h"
 #include "hal_sys.h"
@@ -148,6 +149,41 @@ static uint32_t now_ms(void)
 #define CENTI_ARGS(c)                                                                                                  \
     ((c) < 0) ? "-" : "", (((c) < 0) ? -(c) : (c)) / CENTI_PER_DEGREE, (((c) < 0) ? -(c) : (c)) % CENTI_PER_DEGREE
 
+/* T18: temperature thresholds relative to the ambient (see app_config.h). */
+static bool s_temp_ready;
+static int32_t s_ambient; /* the baseline in use (0.01 degC) */
+static int32_t s_amb_sum;
+static uint32_t s_amb_n;
+
+static void temp_thresholds_set(int32_t ambient, const char *how)
+{
+    s_ambient = ambient;
+    s_temp_ready = threshold_init(&s_temp, ambient + APP_TEMP_WARN_ON_DELTA, ambient + APP_TEMP_WARN_OFF_DELTA,
+                                  ambient + APP_TEMP_ALARM_ON_DELTA, ambient + APP_TEMP_ALARM_OFF_DELTA,
+                                  APP_QUALIFY_MS);
+    ESP_LOGI(TAG, "ambient=" CENTI_FMT " C (%s): warning " CENTI_FMT " C, alarm " CENTI_FMT " C", CENTI_ARGS(ambient),
+             how, CENTI_ARGS(ambient + APP_TEMP_WARN_ON_DELTA), CENTI_ARGS(ambient + APP_TEMP_ALARM_ON_DELTA));
+}
+
+/* Called with each window mean until the ambient is known. Mean of the first windows, checked for a
+ * plausible room temperature, then stored in RTC RAM for every later boot until power-off. */
+static void temp_learn_ambient(int32_t mean_centi)
+{
+    s_amb_sum += mean_centi; /* 20 x ~3000 fits easily in int32 */
+    s_amb_n++;
+    if (s_amb_n < APP_TEMP_AMBIENT_LEARN_WINDOWS) {
+        return;
+    }
+    int32_t ambient = s_amb_sum / (int32_t)s_amb_n;
+    const char *how = "measured";
+    if (ambient < APP_TEMP_AMBIENT_MIN_CENTI || ambient > APP_TEMP_AMBIENT_MAX_CENTI) {
+        ambient = APP_TEMP_AMBIENT_DEFAULT_CENTI;
+        how = "implausible, default used";
+    }
+    hal_rtcmem_ambient_set(ambient);
+    temp_thresholds_set(ambient, how);
+}
+
 /* T09: both signals through their thresholds, one log line per level change (never per window). */
 static void feed_thresholds(const analysis_result_t *w, uint32_t rate_hz)
 {
@@ -169,8 +205,19 @@ static void feed_thresholds(const analysis_result_t *w, uint32_t rate_hz)
                  threshold_level_name(to), t, vib);
     }
 
-    /* No temperature in this window (BMP280 missing or failed): no time passes for it either. */
-    if (w->n_temp > 0U) {
+    /* No temperature in this window (BMP280 missing or failed): no time passes for it either.
+     * T18: no temperature level until the ambient is known (first second after power-on). */
+    if (w->n_temp > 0U && !s_temp_ready) {
+        temp_learn_ambient(w->temp_mean_centi);
+    } else if (w->n_temp > 0U) {
+        /* T18: the ambient may only go DOWN. Learned while the sensor was still warm, it corrects
+         * itself as the sensor cools; a hot machine never raises it, so an alarm cannot "learn itself
+         * away". Only in NORMAL (nothing to reset), and in 0.1 degC steps so the window noise does
+         * not re-init the thresholds every 50 ms. */
+        if (s_temp.level == LEVEL_NORMAL && w->temp_mean_centi <= s_ambient - APP_TEMP_AMBIENT_STEP_CENTI) {
+            hal_rtcmem_ambient_set(w->temp_mean_centi);
+            temp_thresholds_set(w->temp_mean_centi, "lowered");
+        }
         const threshold_level_t temp_from = s_temp.level;
         if (threshold_feed(&s_temp, w->temp_mean_centi, dt_ms, &to)) {
             blackbox_add(s_bb, BB_EV_LEVEL, 1U, (uint16_t)to, t); /* arg 1 = temperature */
@@ -796,12 +843,16 @@ static void control_task(void *arg)
     window_stats_t ws = {0};
 
     s_thresholds_ok = threshold_init(&s_vib, APP_VIB_WARN_ON_MG, APP_VIB_WARN_OFF_MG, APP_VIB_ALARM_ON_MG,
-                                     APP_VIB_ALARM_OFF_MG, APP_QUALIFY_MS) &&
-                      threshold_init(&s_temp, APP_TEMP_WARN_ON_CENTI, APP_TEMP_WARN_OFF_CENTI, APP_TEMP_ALARM_ON_CENTI,
-                                     APP_TEMP_ALARM_OFF_CENTI, APP_QUALIFY_MS);
+                                     APP_VIB_ALARM_OFF_MG, APP_QUALIFY_MS);
     if (!s_thresholds_ok) {
         /* A typo in app_config.h: say so loudly at boot instead of silently never alarming. */
         ESP_LOGE(TAG, "thresholds out of order in app_config.h: no levels");
+    }
+    /* T18: after a reset, crash or deep-sleep wake the ambient from power-on is still in RTC RAM;
+     * after a power-on it is learned from the first second of readings (temp_learn_ambient). */
+    int32_t ambient = 0;
+    if (hal_rtcmem_ambient_get(&ambient)) {
+        temp_thresholds_set(ambient, "kept from power-on");
     }
 
     const indicator_cfg_t icfg = {.hang_ms = APP_BTN_HANG_MS, .crash_ms = APP_BTN_CRASH_MS};

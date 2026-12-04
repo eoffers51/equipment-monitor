@@ -116,13 +116,21 @@ _Static_assert(APP_I2C_SCAN_FIRST_ADDR <= APP_I2C_SCAN_LAST_ADDR && APP_I2C_SCAN
 #define APP_VIB_WARN_OFF_MG 120
 #define APP_VIB_ALARM_ON_MG 300
 #define APP_VIB_ALARM_OFF_MG 250
-/* Temperature in 0.01 degC, relative to the ambient the sensor reads at rest in this room
- * (21.3 degC on 2026-11-29): warn +3 / +2, alarm +6 / +5 degC (TASKS.md T09 step 1). */
-#define APP_TEMP_AMBIENT_CENTI 2130
-#define APP_TEMP_WARN_ON_CENTI (APP_TEMP_AMBIENT_CENTI + 300)
-#define APP_TEMP_WARN_OFF_CENTI (APP_TEMP_AMBIENT_CENTI + 200)
-#define APP_TEMP_ALARM_ON_CENTI (APP_TEMP_AMBIENT_CENTI + 600)
-#define APP_TEMP_ALARM_OFF_CENTI (APP_TEMP_AMBIENT_CENTI + 500)
+/* Temperature in 0.01 degC, RELATIVE to the ambient: warn +3 / +2, alarm +6 / +5 degC (TASKS.md T09).
+ * T18 (user's request): the ambient is measured after power-on, as the mean of the first
+ * APP_TEMP_AMBIENT_LEARN_WINDOWS windows with a temperature (20 x 50 ms = 1 s), and kept in RTC RAM
+ * across resets, crashes and deep sleep, so a reboot while the machine is hot does not raise it.
+ * After that it may only go DOWN (a colder NORMAL reading lowers it), never up.
+ * Outside MIN..MAX (sensor fault, or switched on next to a hot machine) the fixed default is used. */
+#define APP_TEMP_AMBIENT_DEFAULT_CENTI 2130 /* 21.3 degC, the T09 bench room (2026-11-29) */
+#define APP_TEMP_AMBIENT_MIN_CENTI 500
+#define APP_TEMP_AMBIENT_MAX_CENTI 3500
+#define APP_TEMP_AMBIENT_LEARN_WINDOWS 20U
+#define APP_TEMP_AMBIENT_STEP_CENTI 10 /* the ambient follows a colder sensor down in 0.1 degC steps, never up */
+#define APP_TEMP_WARN_ON_DELTA 300
+#define APP_TEMP_WARN_OFF_DELTA 200
+#define APP_TEMP_ALARM_ON_DELTA 600
+#define APP_TEMP_ALARM_OFF_DELTA 500
 
 /* Buttons (T10, ADR-005 + amendment): 1 kHz tick, 8 identical samples to debounce, double-press
  * window, long press, chord hang / crash. */

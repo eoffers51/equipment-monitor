@@ -112,7 +112,7 @@ Rules worth knowing:
 |---|---|---|
 | RMS of dynamic acceleration (gravity removed) | `analysis`: a per-axis EMA (α = 1/256) tracks gravity. The magnitude of (sample − gravity) gives the RMS over 50-sample windows, in mg. | at rest 5–6 mg, shaking 539–973 mg; host test with a 50 Hz sine: −0.2 % |
 | Temperature mean | `analysis`: mean of the readings in the same window | at rest 21.28–21.30 °C |
-| Warning and alarm thresholds | `threshold`: vibration 150 / 300 mg; temperature ambient + 3 / + 6 °C (`app_config.h`) | |
+| Warning and alarm thresholds | `threshold`: vibration 150 / 300 mg; temperature **ambient + 3 / + 6 °C**. The ambient is measured in the first second after power-on, kept in RTC RAM across resets and sleep, and only ever lowered (so a warm start corrects itself, and a hot machine never raises it). `control_task.c: temp_learn_ambient()` | `ambient=22.95 C (measured)` → `22.65 (lowered)` → after deep sleep `22.65 (kept from power-on)` |
 | Spike ≤ 20 ms ignored, > 200 ms triggers | The level changes only when its timer passes `APP_QUALIFY_MS` = 200 ms (the 5th 50 ms window). | host test: 20 ms spike at 3000 mg → no change, 250 ms → ALARM at 201 ms; bench 200 ms |
 | No flicker (hysteresis) | Separate on/off levels: vibration 150/120 and 300/250 mg; temperature +3/+2 and +6/+5 °C | finger test: WARNING on at 24.54 °C, off only at 23.29 °C |
 
@@ -234,6 +234,15 @@ I (174263) control: #0 boot=1 t=159413 STATE 0 4 (NORMAL)
 I (174268) control: #1 boot=1 t=161838 BUTTON 2 0 (MODE_PRESS)
 I (174284) control: #2 boot=1 t=162258 BUTTON 3 0 (MODE_SHORT)
 I (174284) control: #3 boot=1 t=162258 STATE 4 0 (STANDBY)
+```
+
+**Temperature baseline learned at power-on, only lowered, kept across deep sleep** (§2; final firmware)
+```
+I (1438) control: ambient=22.95 C (measured): warning 25.95 C, alarm 28.95 C   ← first second after power-on (sensor still warm)
+I (27502) control: ambient=22.65 C (lowered): warning 25.65 C, alarm 28.65 C   ← sensor cooled: baseline follows down
+I (32844) control: state NORMAL->SLEEP ev=MODE_LONG t=32614
+I (279) boot: reset_reason=8 (DEEPSLEEP) wake=EXT1 pins=0x10 cycles=1
+I (291) control: ambient=22.65 C (kept from power-on): warning 25.65 C, alarm 28.65 C   ← not re-learned after the wake
 ```
 
 **Heap is flat over 10 minutes** (§9; soak firmware)

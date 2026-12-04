@@ -13,6 +13,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 /** Bytes reserved for the black box: the T13 limit (the blackbox store itself is 532). */
 #define HAL_RTCMEM_BLACKBOX_BYTES 600U
@@ -31,3 +32,11 @@ void hal_rtcmem_culprit_set(const char *text);
 /** If a valid culprit is stored, copy it to out (always 0-terminated, cut to out_len - 1), clear the
  *  store and return true. Otherwise (none, or power-up noise) clear it, set out to "" and return false. */
 bool hal_rtcmem_culprit_take(char *out, size_t out_len);
+
+/** Store the learned ambient temperature (0.01 degC). Kept across resets, crashes and deep sleep;
+ *  lost on power-off (and on an EN reset on this board), like the black box. Task context. */
+void hal_rtcmem_ambient_set(int32_t centi);
+
+/** If a valid ambient is stored, write it to *centi and return true. After power-up the area holds
+ *  noise: a magic word and an inverted copy must both match, else false. */
+bool hal_rtcmem_ambient_get(int32_t *centi);

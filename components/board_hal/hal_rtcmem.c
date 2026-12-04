@@ -71,3 +71,32 @@ bool hal_rtcmem_culprit_take(char *out, size_t out_len)
     s_culprit.text[0] = '\0';
     return valid;
 }
+
+/* Learned ambient temperature (T18). Its own tiny struct, like the culprit: magic + value + inverted
+ * copy, so power-up noise is never taken for a temperature. */
+#define AMBIENT_MAGIC 0x414D4231U /* "AMB1" */
+
+typedef struct {
+    uint32_t magic;
+    int32_t centi;
+    uint32_t inv; /* ~(uint32_t)centi */
+} ambient_t;
+
+static RTC_NOINIT_ATTR ambient_t s_ambient;
+
+void hal_rtcmem_ambient_set(int32_t centi)
+{
+    s_ambient.magic = 0; /* invalid while the two fields change */
+    s_ambient.centi = centi;
+    s_ambient.inv = ~(uint32_t)centi;
+    s_ambient.magic = AMBIENT_MAGIC;
+}
+
+bool hal_rtcmem_ambient_get(int32_t *centi)
+{
+    if (centi == NULL || s_ambient.magic != AMBIENT_MAGIC || s_ambient.inv != ~(uint32_t)s_ambient.centi) {
+        return false;
+    }
+    *centi = s_ambient.centi;
+    return true;
+}
