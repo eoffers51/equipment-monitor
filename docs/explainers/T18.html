@@ -1,0 +1,632 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>T18 System Map</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* VOICE everyday learning, same look as T06-T17 (one series of pages)
+   IDEA the finished firmware read like a building plan: floors (layers), rooms (components), routes (events)
+   PICTURE a clickable layer map with dependency wires, an event route with a moving stop, a change-radius map
+   COLOUR series palette: blue main/, purple logic, green drivers, grey board_hal, amber = "this changes"
+   TYPE Space Grotesk titles, IBM Plex Sans text, IBM Plex Mono for names, numbers and code
+   LAYOUT one reading column (max 980px); ideas -> map -> route -> change radius -> checklist -> predict -> your turn; stacks below 600px */
+:root {
+  --bg: #f3f5f8; --panel: #ffffff; --fg: #18202b; --muted: #5a6676; --line: #d5dbe4;
+  --accent: #1f4fa8; --accent-soft: #e3ebf8; --hot: #b45a00; --hot-soft: #fbeedd; --ok: #1d7a46; --ok-soft: #e1f2e8;
+  --bus: #6b3fa0; --bus-soft: #efe6f8; --alarm: #b3261e; --alarm-soft: #fbe4e2; --sleep: #dfe5f0; --hal: #3d4a5c; --hal-soft: #e8ebf0;
+  --display: "Space Grotesk", "Segoe UI", sans-serif; --body: "IBM Plex Sans", "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0f141b; --panel: #171e28; --fg: #e3e8ef; --muted: #96a2b3; --line: #2b3646;
+  --accent: #7ea6ef; --accent-soft: #1c2a43; --hot: #f0a04b; --hot-soft: #3a2a17; --ok: #5cc98a; --ok-soft: #173326;
+  --bus: #b892ec; --bus-soft: #2c2140; --alarm: #ff8a80; --alarm-soft: #3d1e1c; --sleep: #1e2738; --hal: #b4c0d0; --hal-soft: #222b38; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #0f141b; --panel: #171e28; --fg: #e3e8ef; --muted: #96a2b3; --line: #2b3646;
+  --accent: #7ea6ef; --accent-soft: #1c2a43; --hot: #f0a04b; --hot-soft: #3a2a17; --ok: #5cc98a; --ok-soft: #173326;
+  --bus: #b892ec; --bus-soft: #2c2140; --alarm: #ff8a80; --alarm-soft: #3d1e1c; --sleep: #1e2738; --hal: #b4c0d0; --hal-soft: #222b38; color-scheme: dark }
+:root[data-theme="light"] { color-scheme: light; }
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.55 var(--body); overflow-x: clip; }
+.wrap { max-width: 980px; margin: 0 auto; padding-block: 32px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 28px; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; }
+h1 { font-size: 2rem; line-height: 1.1; } h2 { font-size: 1.35rem; } h3 { font-size: 1.05rem; }
+p { margin: 0; max-width: 70ch; }
+ul, ol { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 6px; }
+.eyebrow { font: 600 .8rem var(--mono); color: var(--accent); }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 22px; display: flex; flex-direction: column; gap: 14px; }
+code, .mono { font-family: var(--mono); font-size: .92em; overflow-wrap: anywhere; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; font-variant-numeric: tabular-nums; width: 100%; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: .82rem; color: var(--muted); font-weight: 600; }
+.note { color: var(--muted); font-size: .9rem; }
+.tag { font: 600 .72rem var(--mono); border-radius: 4px; padding: 1px 6px; white-space: nowrap; }
+.tag.meas { background: var(--ok-soft); color: var(--ok); }
+.tag.spec { background: var(--bus-soft); color: var(--bus); }
+.tag.model { background: var(--hot-soft); color: var(--hot); }
+.concepts { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.concept { border: 1px solid var(--line); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 6px; }
+.concept b { font-family: var(--display); font-size: 1.02rem; }
+.row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.btn { font: 500 .88rem var(--mono); border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 6px; padding: 8px 12px; min-height: 44px; cursor: pointer; }
+.btn:hover { border-color: var(--fg); }
+.btn.ev { border-color: var(--accent); color: var(--accent); }
+.btn[aria-pressed="true"] { background: var(--accent); color: var(--panel); border-color: var(--accent); }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--hot); outline-offset: 2px; }
+label { font-size: .95rem; display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+select { font: .9rem var(--mono); border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 6px; padding: 6px 8px; min-height: 44px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: .85rem; color: var(--muted); }
+.sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 5px; border: 1px solid var(--line); }
+/* ---- the layer map ---- */
+.map { position: relative; display: flex; flex-direction: column; gap: 10px; }
+.layer { border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--line); }
+.layer > .lh { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; font-size: .85rem; }
+.layer > .lh b { font-family: var(--display); font-size: .98rem; }
+.layer > .lh span { color: var(--muted); }
+.L-main { background: var(--accent-soft); } .L-logic { background: var(--bus-soft); } .L-drv { background: var(--ok-soft); } .L-hal { background: var(--hal-soft); }
+.L-idf { background: var(--sleep); text-align: center; font: 500 .85rem var(--mono); color: var(--muted); padding: 10px; }
+.mid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 10px; }
+.mid > .col { display: flex; flex-direction: column; gap: 10px; }
+.mid > .col > .layer { flex: 1; }
+.blocks { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.blk { font: inherit; text-align: left; cursor: pointer; background: var(--panel); color: var(--fg); border: 2px solid var(--line); border-radius: 7px; padding: 8px 10px; min-height: 56px; display: flex; flex-direction: column; gap: 2px; position: relative; z-index: 1; transition: opacity .2s, border-color .2s, background .2s; }
+.blk b { font: 600 .92rem var(--mono); overflow-wrap: anywhere; }
+.blk span { font-size: .8rem; color: var(--muted); line-height: 1.35; }
+.blk:hover { border-color: var(--fg); }
+.blk.sel { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.blk.use { border-color: var(--accent); }
+.blk.user { border-color: var(--muted); border-style: dashed; }
+.blk.hit { border-color: var(--hot); background: var(--hot-soft); }
+.blk.hit::after { content: "changes"; position: absolute; top: 6px; right: 8px; font: 600 .68rem var(--mono); color: var(--hot); }
+.blk.dim { opacity: .42; }
+.blk.now { border-color: var(--hot); box-shadow: 0 0 0 3px var(--hot); }
+.mods { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.mods i { font: normal .72rem var(--mono); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; color: var(--fg); }
+.wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; overflow: visible; }
+.detail { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 16px; border-top: 1px solid var(--line); padding-top: 14px; }
+.detail h3 { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; }
+.detail h3 small { font: 500 .8rem var(--mono); color: var(--muted); }
+.detail dl { margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.detail dt { font-size: .8rem; color: var(--muted); }
+.detail dd { margin: 0; }
+.files { font: .82rem/1.6 var(--mono); overflow-wrap: anywhere; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { font: 500 .8rem var(--mono); border: 1px solid var(--line); background: var(--bg); color: var(--fg); border-radius: 5px; padding: 3px 8px; min-height: 32px; cursor: pointer; }
+.chip:hover { border-color: var(--fg); }
+.nums td:last-child { text-align: right; white-space: nowrap; width: 1%; }
+/* ---- the event route ---- */
+.route { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 0; }
+.stop { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; }
+.rail { position: relative; }
+.rail::before { content: ""; position: absolute; left: 13px; top: 0; bottom: 0; width: 2px; background: var(--line); }
+.stop:first-child .rail::before { top: 14px; } .stop:last-child .rail::before { bottom: calc(100% - 14px); }
+.stop.past .rail::before, .stop.on .rail::before { background: var(--accent); }
+.dot { position: absolute; left: 6px; top: 8px; width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--line); background: var(--panel); }
+.stop.past .dot { background: var(--accent); border-color: var(--accent); }
+.stop.on .dot { background: var(--hot); border-color: var(--hot); transform: scale(1.25); }
+.card { padding: 6px 0 14px; display: flex; flex-direction: column; gap: 4px; }
+.card .top { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.card .top b { font-family: var(--display); }
+.card .where { font: .78rem var(--mono); color: var(--muted); }
+.card p { font-size: .93rem; }
+.card .num { font: .84rem var(--mono); }
+.stop:not(.on) .card p, .stop:not(.on) .card .num { color: var(--muted); }
+.stop.on .card { background: var(--hot-soft); border-radius: 8px; padding: 8px 10px 12px; margin: 0 0 6px; }
+.bchip { font: 600 .78rem var(--mono); border-radius: 4px; padding: 2px 7px; border: 1px solid var(--line); cursor: pointer; background: var(--panel); color: var(--fg); min-height: 28px; }
+.bchip.L-main { background: var(--accent-soft); } .bchip.L-logic { background: var(--bus-soft); } .bchip.L-drv { background: var(--ok-soft); } .bchip.L-hal { background: var(--hal-soft); } .bchip.L-hw { background: var(--sleep); cursor: default; }
+.status { font: .9rem var(--mono); border-left: 3px solid var(--hot); padding: 4px 10px; background: var(--bg); border-radius: 0 6px 6px 0; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 3px; }
+.stat > span { font-size: .8rem; color: var(--muted); }
+.stat b { font: 600 .98rem var(--mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+/* ---- checklist ---- */
+.check { list-style: none; padding: 0; gap: 12px; }
+.check li { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.check li.done { border-color: var(--ok); background: var(--ok-soft); }
+.check label { font-weight: 500; align-items: flex-start; flex-wrap: nowrap; }
+.check input { width: 22px; height: 22px; margin-top: 2px; flex: none; accent-color: var(--ok); }
+pre { margin: 0; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font: .8rem/1.5 var(--mono); overflow-x: auto; }
+.predict { border: 2px solid var(--hot); background: var(--hot-soft); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+.turn { border: 2px dashed var(--accent); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+details summary { cursor: pointer; font-weight: 600; min-height: 32px; }
+@media (max-width: 700px) { .detail { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 600px) {
+  section { padding: 16px; } h1 { font-size: 1.7rem; } table { font-size: 13px; } th, td { padding: 6px 4px; }
+  .mid { grid-template-columns: minmax(0, 1fr); }
+  .blocks { grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); }
+  .stack thead { display: none; } .stack tr { display: grid; padding-block: 10px; border-bottom: 1px solid var(--line); }
+  .stack td { display: flex; justify-content: space-between; gap: 12px; border: 0; padding: 3px 0; text-align: right; }
+  .stack td::before { content: attr(data-l); color: var(--muted); text-align: left; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="eyebrow">Equipment Health Monitor · Phase 8 · T18 · all of TASK.md</span>
+  <h1>The finished monitor on one map</h1>
+  <p>T18 is the final review. You check that someone else can build, test and understand the project. This page is your reference for that review: every block of the firmware, what it uses, and the numbers you measured on it. Click a block. Follow one event through the system. Try a change and see which blocks it touches.</p>
+</header>
+
+<section>
+  <h2>Three ideas for the review</h2>
+  <div class="concepts">
+    <div class="concept"><b>Layer</b><span>A group of components with the same include rule. ADR-006 has four: <code>main/</code>, logic, sensor drivers, <code>board_hal</code>.</span></div>
+    <div class="concept"><b>REQUIRES</b><span>The line in a component's <code>CMakeLists.txt</code> that says what it may include. A logic component has none, so <code>#include "driver/gpio.h"</code> there does not compile.</span></div>
+    <div class="concept"><b>Change radius</b><span>The set of blocks one change touches. A good split keeps it small: one job lives in one place.</span></div>
+  </div>
+</section>
+
+<section id="s-map">
+  <h2>1. The layer map</h2>
+  <p>Top to bottom: who calls whom. Click a block. Blue wires go to what it uses (its <code>#include</code>s, or its <code>REQUIRES</code>). Dashed grey wires come from the blocks that use it.</p>
+  <div class="map" id="map1"></div>
+  <div class="legend">
+    <span><i class="sw" style="background:var(--accent-soft)"></i>main/: tasks and wiring</span>
+    <span><i class="sw" style="background:var(--bus-soft)"></i>logic: pure C11, host-tested</span>
+    <span><i class="sw" style="background:var(--ok-soft)"></i>sensor drivers</span>
+    <span><i class="sw" style="background:var(--hal-soft)"></i>board_hal: the only door to the chip</span>
+  </div>
+  <div class="detail" id="detail" aria-live="polite"></div>
+  <p class="note"><span class="tag meas">T05 … T17</span> a number you measured, from <code>docs/log.md</code>, <code>docs/verification.md</code> or the ADR amendments. <span class="tag spec">config</span> a value set in <code>app_config.h</code>, <code>sdkconfig.defaults</code> or a design doc, not a measurement. Test counts: <code>host_test/run_tests.sh</code> in the working copy, 2026-12-04: 129 tests, 0 failures.</p>
+</section>
+
+<section id="s-route">
+  <h2>2. Follow one event</h2>
+  <p>Pick a route. The orange stop moves through the blocks that handle the event. The animation is slow on purpose; the numbers on each stop are the real ones.</p>
+  <div class="row" role="group" aria-label="route" id="routes"></div>
+  <div class="row">
+    <button class="btn ev" id="r-play" aria-pressed="true">Pause</button>
+    <button class="btn" id="r-step">Next stop</button>
+    <button class="btn" id="r-back">Back</button>
+    <label for="r-speed">Speed <select id="r-speed"><option value="0.5">slow</option><option value="1" selected>normal</option><option value="2">fast</option></select></label>
+  </div>
+  <div class="stats" id="r-stats"></div>
+  <div class="status" id="r-status" aria-live="polite"></div>
+  <ol class="route" id="route"></ol>
+</section>
+
+<section id="s-swap">
+  <h2>3. What if I change a part?</h2>
+  <p>Pick a change. Blocks that must change turn amber; the others fade. The table says why. Then use <b>Your own sketch</b>: click blocks to mark them yourself.</p>
+  <div class="row" role="group" aria-label="change" id="swaps"></div>
+  <p class="note" id="sw-ex"></p>
+  <div class="map" id="map2"></div>
+  <div class="stats">
+    <div class="stat"><span>Blocks that change</span><b id="sw-n">–</b></div>
+    <div class="stat"><span>Docs to update too</span><b id="sw-docs" style="font-size:.85rem;font-weight:500">–</b></div>
+  </div>
+  <div class="scroll">
+    <table class="stack">
+      <thead><tr><th>Block</th><th>Changes?</th><th>Why</th></tr></thead>
+      <tbody id="sw-tab"></tbody>
+    </table>
+  </div>
+  <div class="row"><button class="btn" id="sw-clear">Clear my marks</button><span class="note" id="sw-hint"></span></div>
+</section>
+
+<section>
+  <h2>4. T18 checklist</h2>
+  <p>The Verified result from TASKS.md, one box each. Your ticks stay in this browser only.</p>
+  <ul class="check" id="check"></ul>
+  <p class="note">Status from the repo today: <code>docs/verification.md</code> has 12 rows, 11 pass and row 7 is ⚠ (BMP280 <code>temp_err</code> 4 and 10, only while a finger touched the module; cause still open). The overview table shows T01–T17 ☑ and T18 ☐.</p>
+  <details>
+    <summary>The five steps of T18 (TASKS.md)</summary>
+    <ol style="margin-top:8px">
+      <li><code>README.md</code>: what it is, bench photo, wiring summary, build/flash, host tests, the ADR-006 layer diagram (section 1 is a model for it), the verification table.</li>
+      <li><code>docs/</code> complete: <code>pins.md</code> with the T01 values, <code>fsm.md</code>, <code>verification.md</code>, <code>log.md</code> with every control question answered, ADRs "Status: Accepted" and each deviation noted.</li>
+      <li>Fresh clone in a new folder: set-target + build, host tests with <code>--clean</code>, clang-tidy on <code>build_clang/</code> with findings fixed.</li>
+      <li>Short retrospective in <code>docs/log.md</code>: what went wrong, what you would do differently, which ADR you would change.</li>
+      <li>Public repo check: no personal data, no local absolute paths in tracked files, repo on <code>eoffers51</code>, T01–T18 ticked.</li>
+    </ol>
+  </details>
+</section>
+
+<section class="predict">
+  <h2>Predict first (fresh clone)</h2>
+  <p><code>sdkconfig</code> is in <code>.gitignore</code>, so the fresh clone does not have it. After <code>idf.py set-target esp32s3 &amp;&amp; idf.py build</code> in the new folder: will the new <code>sdkconfig</code> say 16 MB flash and <code>CONFIG_FREERTOS_HZ=1000</code>, or the IDF defaults (2 MB, 100)? Write down your answer and the reason, then open the new <code>sdkconfig</code> and check.</p>
+</section>
+
+<section class="turn">
+  <h2>Your turn (control questions, for the end of the project)</h2>
+  <ul>
+    <li>CQ1: Play the <b>Vibration sample</b> route and the <b>Button press</b> route. Close the page and say each stop out loud in one sentence. Which stops run in an ISR, and on which core? Then add the side routes: what starts each one? Time yourself: can you do it in two minutes?</li>
+    <li>CQ2: In section 3, read the "Why" column of the BMP280 example first. Then choose <b>Your own sketch</b> and mark the blocks for the CQ2 change yourself, one layer at a time, from <code>board_hal</code> up to <code>main/</code>. For each block ask: does this block know which chip it talks to, or which bus? Click it in section 1 and look at its files and REQUIRES if you are not sure.</li>
+    <li>CQ3: Pick three numbers from section 1 (for example a latency, a sample period, a sleep time). For each one: does it come from your method or from these parts and this board? Then open the ADR behind it and read its Context. Which sentence there would not be true on another machine?</li>
+  </ul>
+</section>
+
+</div>
+
+<script>
+{
+  "use strict";
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+  /*MODEL-START*/
+  /* Blocks of the firmware. Files, REQUIRES and uses come from the CMakeLists.txt files and the #include lines (2026-12-04).
+     nums: [text, source, kind]  kind m = measured (task id), c = config / design value. */
+  const B = {
+    app_main: { L: "main", sub: "main.c · boot and wiring",
+      files: ["main/main.c", "main/app_config.h", "main/board_pins.h", "main/events.h"],
+      req: "main/CMakeLists.txt: PRIV_REQUIRES board_hal analysis blackbox bmp280 button_decoder indicator monitor_fsm mpu6050. One component for all of main/; freertos and log are common requirements.",
+      job: "Boot: reset reason into the black box, LED and LEDC set-up, start the tasks. Prints the sampler's once-a-second report on core 0.",
+      uses: ["sampler_task", "control_task", "buttons", "blackbox", "bmp280", "mpu6050", "board_hal", "idf"],
+      nums: [["free_heap 372 916 B at 60 s, 600 s and 660 s", "T17", "m"],
+             ["first second after boot: 1 002 samples, no_int 0 (one throw-away read after the ISR is armed)", "T17", "m"],
+             ["first black-box entry after a hang: RESET 6 (TASK_WDT) culprit=control aux=0x0002", "T14", "m"]] },
+    sampler_task: { L: "main", sub: "task · core 1 · prio 10",
+      files: ["main/sampler_task.c", "main/sampler_task.h"],
+      req: "Part of main/ (see app_main). Stack 4 096 B (APP_SAMPLER_STACK_BYTES).",
+      job: "Wakes on the data-ready notification, reads every MPU sample, the BMP280 every 6th, feeds analysis, posts a window result every 50 samples, feeds the watchdog after a good read.",
+      uses: ["control_task", "analysis", "bmp280_calc", "bmp280", "mpu6050", "board_hal", "idf"],
+      nums: [["dt 991 … 1 003 µs over 585 one-second lines (limit 950 … 1 050)", "T17", "m"],
+             ["after a standby → active resume: 993 … 1 001 µs with the 30 ms clock settle (before the fix 1 051 … 1 053)", "T17", "m"],
+             ["this MPU runs at 1 001.4 Hz: dt_avg 998.64 µs", "T07", "m"],
+             ["read_max ≈ 370 … 410 µs with CONFIG_I2C_ISR_IRAM_SAFE", "T07", "m"],
+             ["lost 0, i2c_err 0, no_int 0 in the soak", "T17", "m"],
+             ["INT wire pulled: the watchdog names sampler after ≈ 0.95 s", "T14", "m"],
+             ["stack_free 2 416 B", "T14", "m"]] },
+    control_task: { L: "main", sub: "task · core 0 · prio 5",
+      files: ["main/control_task.c", "main/control_task.h"],
+      req: "Part of main/ (see app_main). Stack 3 072 B, queue of 8 events, 10 ms loop (app_config.h).",
+      job: "Thresholds → worst level → FSM → apply() → indicator → LED pins. The only black-box writer after boot. Runs the standby cycle, the idle timer and the deep-sleep entry.",
+      uses: ["sampler_task", "buttons", "analysis", "monitor_fsm", "indicator", "blackbox", "bmp280_calc", "bmp280", "mpu6050", "board_hal", "idf"],
+      nums: [["button → LED, active: 7 663 … 8 385 µs over 94 presses (limit 20 000)", "T17", "m"],
+             ["button → LED, standby: 7 656 … 7 693 µs over 22 presses (limit 50 000)", "T17", "m"],
+             ["queue drops 0", "T17", "m"],
+             ["idle → deep sleep after 60.006 / 60.001 / 60.004 s", "T16", "m"],
+             ["dump pass with 2 lines: 6.96 ms", "T13", "m"],
+             ["hang chord → watchdog reset after 997 / 995 ms, culprit control", "T14", "m"],
+             ["stack_free 700 B", "T15", "m"]] },
+    buttons: { L: "main", sub: "1 kHz gptimer ISR · core 0",
+      files: ["main/buttons.c", "main/buttons.h", "main/linker.lf"],
+      req: "Part of main/ (see app_main). linker.lf puts the tick path in IRAM.",
+      job: "Every 1 ms: read both buttons, feed button_decoder, send any event to the control queue from the ISR.",
+      uses: ["button_decoder", "control_task", "board_hal", "idf"],
+      nums: [["tick ISR in IRAM: 3.2 … 3.4 µs without an event, 8.4 … 9.4 µs with a queue send", "T10", "m"],
+             ["the same ISR from flash, before the IRAM move: 27 … 65 µs", "T10", "m"],
+             ["isr_drops 0, fifo_ovf 0", "T17", "m"]] },
+    bmp280_calc: { L: "logic", sub: "raw value → °C × 100",
+      files: ["components/bmp280_calc/bmp280_calc.c", "…/include/bmp280_calc.h", "host_test/test_bmp280_calc.c"],
+      req: "none: plain C11, only standard headers", tests: 7,
+      job: "The datasheet's integer formula: raw adc_T and the chip's calibration → temperature in °C × 100.",
+      uses: [],
+      nums: [["this chip: dig_T1 / T2 / T3 = 27 984 / 26 460 / 50", "T05", "m"],
+             ["the module is a BME280: id 0x60 (a BMP280 says 0x58)", "T05", "m"]] },
+    analysis: { L: "logic", sub: "RMS, mean, thresholds",
+      files: ["components/analysis/analysis.c", "…/threshold.c", "…/include/analysis.h", "…/include/threshold.h", "host_test/test_analysis.c", "host_test/test_threshold.c"],
+      req: "none: plain C11, only standard headers", tests: 31,
+      job: "Removes gravity, gives the RMS of the dynamic part and the temperature mean per window. threshold.c: hysteresis and the > 200 ms qualification.",
+      uses: [],
+      nums: [["window: 50 samples = 50 ms active; 1 sample = 100 ms in standby", "config", "c"],
+             ["vibration: warning on 150 / off 120 mg, alarm on 300 / off 250 mg; qualify 200 ms", "config", "c"],
+             ["dynamic RMS at rest 5 … 6 mg, shaking up to 973 mg", "T08", "m"],
+             ["taps in standby: 20 of 20 stayed in STANDBY", "T15", "m"]] },
+    button_decoder: { L: "logic", sub: "debounce → events",
+      files: ["components/button_decoder/button_decoder.c", "…/include/button_decoder.h", "…/linker.lf", "host_test/test_button_decoder.c"],
+      req: "none: plain C11. LDFRAGMENTS linker.lf only places the code in IRAM.", tests: 26,
+      job: "Two raw levels per 1 ms tick → PRESS, SHORT, DOUBLE, LONG, CHORD_HANG, CHORD_CRASH. Every press gives exactly one event.",
+      uses: [],
+      nums: [["debounce 8 samples, double 300 ms, long 2 000 ms, chord 3 000 / 6 000 ms", "config", "c"],
+             ["the 8-sample debounce is 7 000 µs of every lat_us", "T10", "m"]] },
+    monitor_fsm: { L: "logic", sub: "6 states, one table",
+      files: ["components/monitor_fsm/monitor_fsm.c", "…/include/monitor_fsm.h", "host_test/test_monitor_fsm.c"],
+      req: "none: plain C11, only standard headers", tests: 41,
+      job: "State × event table from docs/fsm.md → next state and action bits. It decides; main/ does the actions.",
+      uses: [],
+      nums: [["6 states × 10 events = 60 cells", "T11", "c"],
+             ["98 state changes on the bench, all as in the table", "T12", "m"],
+             ["FSM + apply + indicator ≈ 25 µs", "T12", "m"]] },
+    indicator: { L: "logic", sub: "LED patterns",
+      files: ["components/indicator/indicator.c", "…/include/indicator.h", "host_test/test_indicator.c"],
+      req: "REQUIRES monitor_fsm (fsm_state_t is in its header)", tests: 10,
+      job: "State + time → four LED levels: blink phases, the chord overlay, the reset-code flashes.",
+      uses: ["monitor_fsm"],
+      nums: [["green 500/500 ms, standby 100/1 900 ms; red alarm 100/100 ms", "T11", "c"],
+             ["reset code after a fault: 6 flashes (TASK_WDT), 4 flashes (PANIC)", "T14", "m"]] },
+    blackbox: { L: "logic", sub: "64 records, CRC-16",
+      files: ["components/blackbox/blackbox.c", "…/include/blackbox.h", "host_test/test_blackbox.c"],
+      req: "none: plain C11. The RTC buffer comes from board_hal through main/.", tests: 14,
+      job: "Ring of the last 64 records (8 bytes each) on a buffer it is given; magic, boot counter, sleep-cycle counter, CRC-16.",
+      uses: [],
+      nums: [["532-byte store at 0x50000034 (RTC RAM)", "T13", "m"],
+             ["CRC-16/CCITT-FALSE check value 0x29B1 (host test)", "T13", "m"],
+             ["one write adds ≈ 0.6 ms (bitwise CRC at 160 MHz)", "T13", "m"],
+             ["RST / EN low on this board: FRESH (magic), like a power loss", "T13", "m"],
+             ["sleep cycles 1, 2, 3 kept across deep sleeps", "T16", "m"]] },
+    mpu6050: { L: "drv", sub: "accelerometer registers",
+      files: ["components/mpu6050/mpu6050.c", "…/include/mpu6050.h"],
+      req: "REQUIRES board_hal (hal_i2c_dev_t is in its header). Uses hal_i2c.h and hal_time.h only.",
+      job: "Register sequences: wake, 1 kHz set-up, INT set-up, cycle mode, sleep, 6-byte reads.",
+      uses: ["board_hal"],
+      nums: [["WHO_AM_I 0x68", "T06", "m"],
+             ["offsets x +603, y −80, z +2 541 counts", "T06", "m"],
+             ["cycle mode: PWR_MGMT_1 0x28, PWR_MGMT_2 0x87", "T15", "m"],
+             ["clock settle after the PLL switch: 30 ms", "T17", "m"]] },
+    bmp280: { L: "drv", sub: "temperature registers",
+      files: ["components/bmp280/bmp280.c", "…/include/bmp280.h"],
+      req: "REQUIRES board_hal bmp280_calc (both types are in its header). Uses hal_i2c.h and hal_time.h only.",
+      job: "ID, calibration read, normal / forced / sleep mode, raw temperature reads.",
+      uses: ["board_hal", "bmp280_calc"],
+      nums: [["166 / 167 reads per second; one read 143.8 µs on the analyzer", "T05", "m"],
+             ["forced mode in standby: ctrl_meas 0x25", "T15", "m"],
+             ["temp_err 4 and 10, only while a finger touched the module (verification row 7, cause open)", "T17", "m"]] },
+    board_hal: { L: "hal", sub: "9 hal_* modules",
+      mods: ["hal_i2c", "hal_gpio", "hal_tick", "hal_ledc", "hal_time", "hal_wdt", "hal_rtcmem", "hal_sleep", "hal_sys"],
+      files: ["components/board_hal/hal_sys.c hal_time.c hal_gpio.c hal_ledc.c hal_i2c.c hal_tick.c hal_rtcmem.c hal_wdt.c hal_sleep.c", "one header each in include/"],
+      req: "No REQUIRES. PRIV_REQUIRES esp_system esp_timer esp_driver_gpio esp_driver_ledc esp_driver_i2c esp_driver_gptimer esp_hw_support esp_rom.",
+      job: "The only component that includes driver/*, esp_sleep, esp_timer, esp_task_wdt, esp_system, esp_attr. Pins come in as arguments.",
+      uses: ["idf"],
+      nums: [["SCL 400.0 kHz (median, logic analyzer)", "T05", "m"],
+             ["standby: CPU awake ≈ 5.5 % (1.56 s of 28.1 s)", "T15", "m"],
+             ["GPIO4 / GPIO5 in deep sleep: 3.2 V (RTC pull-ups)", "T16", "m"],
+             ["TWDT 1 s, panic on trigger", "config", "c"]] }
+  };
+  const LAYERS = [
+    { L: "main", title: "main/: application", note: "may use FreeRTOS, esp_log, esp_err", ids: ["app_main", "sampler_task", "control_task", "buttons"] },
+    { L: "logic", title: "Logic: pure C11", note: "no ESP-IDF include · 129 host tests", ids: ["bmp280_calc", "analysis", "button_decoder", "monitor_fsm", "indicator", "blackbox"] },
+    { L: "drv", title: "Sensor drivers", note: "hal_i2c.h + hal_time.h", ids: ["mpu6050", "bmp280"] },
+    { L: "hal", title: "board_hal", note: "the door to the chip", ids: ["board_hal"] }
+  ];
+  const usedBy = id => Object.keys(B).filter(k => B[k].uses.indexOf(id) >= 0);
+
+  /* Routes: [block or hw, title, where, what happens, number, source] */
+  const ROUTES = {
+    vib: { name: "Vibration sample", stats: [["one sample every", "998.64 µs (T07)"], ["one window", "50 samples = 50 ms"], ["level change after", "> 200 ms above (§2)"]], stops: [
+      ["hw:MPU-6050", "Data ready", "sensor clock", "The sensor finishes a sample and drives INT (GPIO10) high.", "1 001.4 Hz on this chip", "T07"],
+      ["board_hal", "Edge ISR (hal_gpio)", "ISR in IRAM · core 1", "The ISR reads esp_timer first (the timestamp), then notifies the sampler task.", "dt between timestamps 991 … 1 003 µs", "T17"],
+      ["sampler_task", "Read the sample", "task · core 1 · prio 10", "mpu6050 reads 6 bytes through hal_i2c. Every 6th sample the BMP280 too. After a good read: feed the watchdog.", "read_max ≈ 370 … 410 µs", "T07"],
+      ["analysis", "Analysis window", "called by the sampler · core 1", "Gravity out, square of the dynamic part in. After 50 samples: rms_mg and the temperature mean.", "50 samples = 50 ms", "config"],
+      ["control_task", "Control queue", "queue, 8 slots · core 1 → core 0", "control_post() never waits: a full queue costs a record, never a sample.", "drops 0", "T17"],
+      ["analysis", "Thresholds", "control task · core 0", "Hysteresis (on 150 / off 120 mg …) and qualification: a new level only after > 200 ms.", "qualify 200 ms", "config"],
+      ["monitor_fsm", "Device state", "control task · core 0", "The worst level goes in as LEVEL_CHANGED. The table gives the next state and the actions; apply() runs them and logs the change.", "98 bench changes, all as in the table", "T12"],
+      ["indicator", "LED pattern", "control task · core 0", "State + time → four LED levels, e.g. red 100/100 ms in ALARM. Blue duty = max(0, rms − 10) × 255 / 390.", "FSM + apply + indicator ≈ 25 µs", "T12"],
+      ["board_hal", "LED pins", "control task · core 0", "hal_gpio_led_set and hal_ledc_set_duty write a pin only when its level changed.", "led_err 0", "T12"]] },
+    btn: { name: "Button press", stats: [["press → LED, active", "7 663 … 8 385 µs (T17)"], ["press → LED, standby", "7 656 … 7 693 µs (T17)"], ["limit", "20 000 / 50 000 µs (§9)"]], stops: [
+      ["hw:button", "Contact closes", "GPIO4 (ACK) or GPIO5 (MODE)", "The pin goes LOW (internal pull-up, pressed = LOW). The contact bounces for a few ms.", "", ""],
+      ["buttons", "1 kHz tick ISR", "ISR in IRAM · core 0", "The gptimer ISR reads both pins every 1 ms and stamps the first raw change (t_edge).", "3.2 … 3.4 µs per tick", "T10"],
+      ["button_decoder", "Debounce + classify", "inside the tick ISR", "8 equal samples → one debounced edge → ACK_PRESS or MODE_PRESS. SHORT, DOUBLE, LONG and CHORD come later, from hold and release times.", "8 samples = 7 000 µs of lat_us", "T10"],
+      ["control_task", "Control queue", "ISR → task · core 0", "control_post_from_isr puts the event in the same 8-slot queue as the windows.", "tick with a send 8.4 … 9.4 µs", "T10"],
+      ["blackbox", "Input logged", "control task · core 0", "The button event goes into the black box before the FSM sees it.", "≈ 0.6 ms (CRC-16)", "T13"],
+      ["monitor_fsm", "FSM cell", "control task · core 0", "Example: ALARM × ACK_PRESS → ALARM_ACK. Every *_PRESS also restarts the green ON phase as feedback.", "cell from docs/fsm.md", "T11"],
+      ["indicator", "Pattern", "control task · core 0", "Red goes solid in ALARM_ACK.", "", ""],
+      ["board_hal", "LED pins", "control task · core 0", "The pins are written; the control task logs lat_us = LED write time − t_edge.", "lat_us max 8 385 µs active", "T17"]] },
+    bb: { name: "Black box write", stats: [["records", "64 × 8 bytes"], ["store", "532 B in RTC RAM (T13)"], ["per write", "≈ 0.6 ms (T13)"]], stops: [
+      ["control_task", "An event to keep", "control task · core 0", "A state change, a button event, a level change, a fault, SLEEP or WAKE. After boot only this task writes.", "", ""],
+      ["blackbox", "blackbox_add()", "pure C, no hardware", "One 8-byte record: t_ms, type, arg, aux. The ring keeps the last 64.", "64 records", "T13"],
+      ["blackbox", "CRC-16 sealed", "pure C", "Every add recomputes the CRC over the store, so it is valid after every write.", "check value 0x29B1", "T13"],
+      ["board_hal", "RTC RAM", "hal_rtcmem · RTC_NOINIT_ATTR", "The buffer lives in RTC slow memory. Nobody zeroes it at boot.", "532 B at 0x50000034", "T13"],
+      ["app_main", "Next boot", "boot, before the tasks", "blackbox_open checks magic → CRC → index: RESTORED keeps the log, FRESH wipes it. Then the RESET record.", "esp_restart → RESTORED; RST → FRESH (magic)", "T13"]] },
+    wdt: { name: "Watchdog", stats: [["timeout", "1 s, panic (config)"], ["hang found after", "997 / 995 ms (T14)"], ["stalled sensor", "≈ 0.95 s (T14)"]], stops: [
+      ["sampler_task", "Feed after success", "task · core 1", "The sampler feeds only after a good data-ready read. Recovery reads and failed reads do not feed.", "", ""],
+      ["control_task", "Feed every pass", "task · core 0", "The control task feeds once per loop pass, and in its wait-for-release loop.", "", ""],
+      ["board_hal", "TWDT timer", "hal_wdt → esp_task_wdt", "One 1 s timer. It restarts only when every subscribed task has fed.", "1 s (sdkconfig.defaults)", "config"],
+      ["board_hal", "ISR hook", "TWDT interrupt", "Time is up: esp_task_wdt_isr_user_handler copies the task names into the RTC culprit struct. No logging there.", "hang caught after 997 / 995 ms", "T14"],
+      ["app_main", "Reboot", "panic → boot", "The boot writes RESET 6 (TASK_WDT) with the culprit bits into the black box.", "culprit=control aux=0x0002", "T14"],
+      ["indicator", "Flash code", "control task · core 0", "Red flashes esp_reset_reason() times, once, then shows the state again.", "6 flashes (TASK_WDT), 4 (PANIC)", "T14"]] },
+    sb: { name: "Standby cycle", stats: [["cycle", "100 ms, 10 per second"], ["CPU awake", "≈ 5.5 % (T15)"], ["resume to 1 kHz", "2.13 … 2.28 ms (T15)"]], stops: [
+      ["board_hal", "Wake up", "hal_sleep · light sleep ends", "On the timer (the next 100 ms boundary) or on a LOW button pin (GPIO4 | GPIO5).", "cycles/s = 10 in 97 of 97 lines", "T15"],
+      ["bmp280", "Temperature", "control task · core 0", "Read the forced conversion started one cycle earlier, then start the next one. No waiting.", "ctrl_meas 0x25", "T15"],
+      ["mpu6050", "Acceleration", "control task · core 0", "Read the newest sample. The MPU is in cycle mode at 20 Hz, accelerometer only.", "PWR_MGMT 0x28 / 0x87", "T15"],
+      ["analysis", "1-sample window", "control task · core 0", "Window = 1 sample = 100 ms. A level change still needs 3 samples in a row (300 ms > 200 ms).", "taps: 20 of 20 stayed in STANDBY", "T15"],
+      ["monitor_fsm", "FSM + LEDs", "control task · core 0", "Warning or alarm leaves STANDBY at once (SET_RATE_ACTIVE). Otherwise green 100/1 900 ms, blue off.", "0 sleep lines during ALARM", "T17"],
+      ["board_hal", "Sleep again", "control task · core 0", "Only when the decoder is idle and the queue is empty. The parked sampler feeds the watchdog every 100 ms.", "lat_us in standby ≤ 7 693 µs", "T17"]] },
+    ds: { name: "Deep sleep + wake", stats: [["idle time", "60 s in STANDBY"], ["measured", "60.006 / 60.001 / 60.004 s (T16)"], ["wake", "EXT1 ANY_LOW, GPIO4 | GPIO5"]], stops: [
+      ["control_task", "Idle 60 s or MODE hold", "control task · core 0", "60 s with no button event in STANDBY gives IDLE_TIMEOUT; MODE held > 2 s gives MODE_LONG. FSM → SLEEP.", "60.006 / 60.001 / 60.004 s", "T16"],
+      ["mpu6050", "Sensors asleep", "control task · core 0", "Park the sampler, MPU SLEEP bit (PWR_MGMT_1 0x40), BMP280 sleep mode, LEDs off.", "GPIO11 … 14: 0 V in deep sleep", "T16"],
+      ["control_task", "Wait for release", "control task · core 0", "EXT1 ANY_LOW is level-triggered: a button still held would wake the chip at once.", "MODE held 5.8 s → sleep right after release", "T16"],
+      ["blackbox", "Count + SLEEP record", "control task · core 0", "sleep_cycles++ in the black-box header (under the CRC), then the SLEEP record.", "cycles 1, 2, 3", "T16"],
+      ["board_hal", "Deep sleep", "hal_sleep_deep", "Clear all wake sources, RTC pull-ups on GPIO4/5, RTC_PERIPH on, EXT1 ANY_LOW, sleep.", "GPIO4 / GPIO5: 3.2 V", "T16"],
+      ["app_main", "Press = reset", "boot", "The press wakes the chip with a reset: RESET 8 (DEEPSLEEP), then WAKE (pin mask, cycles). The press is consumed; the FSM starts in STANDBY.", "ACK pins=0x10, MODE pins=0x20", "T16"]] }
+  };
+
+  /* Changes for section 3: hit = blocks that change, with the reason. Other blocks: same[id] or same._ */
+  const SWAPS = {
+    led: { name: "Move an LED pin", ex: "Example: green LED from GPIO11 to GPIO15 (a spare safe pin in docs/pins.md).",
+      hit: { app_main: "main/board_pins.h: PIN_LED_GREEN is the only place the number lives." },
+      same: { board_hal: "hal_gpio_led_init(gpio) gets the pin as an argument.", indicator: "Works with \"green on / off\", not with pin numbers.", control_task: "Uses the name PIN_LED_GREEN, not the number.", _: "Knows nothing about pins." },
+      docs: "docs/pins.md, docs/wiring.svg, README wiring table" },
+    thr: { name: "Change a threshold", ex: "Example: vibration warning on 150 → 180 mg (APP_VIB_WARN_ON_MG).",
+      hit: { app_main: "main/app_config.h holds the numbers." },
+      same: { control_task: "Passes the APP_ names to threshold_init(); no number in the code.", analysis: "threshold.c gets the numbers at init. Its host tests use their own values.", _: "Does not use the threshold." },
+      docs: "README thresholds line, a note in docs/log.md" },
+    bmp: { name: "Another I2C temperature sensor", ex: "Example: replace the BMP280 module with a different I2C temperature chip (own registers, own formula), on the same two wires.",
+      hit: { bmp280: "New register map: a new driver in its place.", bmp280_calc: "New compensation formula and new host tests.", app_main: "main.c bring-up and the I2C address in app_config.h.", sampler_task: "Calls the driver every 6th sample.", control_task: "Calls the driver in the standby cycle and before deep sleep." },
+      same: { board_hal: "The new chip uses the same hal_i2c calls.", analysis: "Gets a temperature in °C × 100. It does not care where it came from.", mpu6050: "Shares the wires, not the code.", _: "Has no temperature-sensor code." },
+      docs: "docs/pins.md sensor table, docs/bom.md, ADR-001 (BMP280 read every 6th sample)" },
+    own: { name: "Your own sketch", ex: "Click blocks to mark what your change touches. Click again to unmark. No answer is stored here.", hit: {}, same: {}, docs: "your call" }
+  };
+  function swapRows(key, marks) {
+    const s = SWAPS[key], rows = [];
+    Object.keys(B).forEach(id => {
+      if (key === "own") rows.push([id, marks.has(id) ? "marked" : "", ""]);
+      else if (s.hit[id]) rows.push([id, "yes", s.hit[id]]);
+      else rows.push([id, "no", s.same[id] || s.same._]);
+    });
+    rows.sort((a, b) => (b[1] === "yes" || b[1] === "marked") - (a[1] === "yes" || a[1] === "marked"));
+    return rows;
+  }
+  /*MODEL-END*/
+
+  /* ---------- map builder (used twice) ---------- */
+  function blockHtml(id, pre) {
+    const b = B[id];
+    const mods = b.mods ? '<span class="mods">' + b.mods.map(m => "<i>" + m + "</i>").join("") + "</span>" : "";
+    return '<button class="blk" id="' + pre + id + '" data-b="' + id + '"><b>' + id + "</b><span>" + esc(b.sub) + "</span>" + mods + "</button>";
+  }
+  function layerHtml(l, pre) {
+    return '<div class="layer L-' + l.L + '"><div class="lh"><b>' + l.title + "</b><span>" + l.note + '</span></div><div class="blocks">' + l.ids.map(id => blockHtml(id, pre)).join("") + "</div></div>";
+  }
+  function buildMap(el, pre, wires) {
+    el.innerHTML = layerHtml(LAYERS[0], pre) +
+      '<div class="mid">' + layerHtml(LAYERS[1], pre) + '<div class="col">' + layerHtml(LAYERS[2], pre) + layerHtml(LAYERS[3], pre) + "</div></div>" +
+      '<div class="layer L-idf" id="' + pre + 'idf">ESP-IDF v6.1.1 · FreeRTOS · ESP32-S3</div>' +
+      (wires ? '<svg class="wires" id="' + pre + 'wires" aria-hidden="true"></svg>' : "");
+  }
+
+  /* ---------- section 1: map + detail ---------- */
+  let sel = "sampler_task";
+  buildMap($("map1"), "a-", true);
+  function select(id) {
+    sel = id;
+    document.querySelectorAll("#map1 .blk").forEach(e => {
+      const k = e.dataset.b;
+      e.classList.toggle("sel", k === id);
+      e.classList.toggle("use", B[id].uses.indexOf(k) >= 0);
+      e.classList.toggle("user", B[k].uses.indexOf(id) >= 0);
+    });
+    const b = B[id], lay = LAYERS.find(l => l.L === b.L);
+    const chips = list => list.length ? '<div class="chips">' + list.map(k => k === "idf" ? '<span class="chip" style="cursor:default">ESP-IDF / FreeRTOS</span>' : '<button class="chip" data-go="' + k + '">' + k + "</button>").join("") + "</div>" : '<span class="note">nothing</span>';
+    const nums = b.nums.map(n => '<tr><td>' + esc(n[0]) + '</td><td><span class="tag ' + (n[2] === "m" ? "meas" : "spec") + '">' + n[1] + "</span></td></tr>").join("");
+    $("detail").innerHTML =
+      "<div><h3>" + id + "<small>" + lay.title + (b.tests ? " · " + b.tests + " host tests" : "") + "</small></h3>" +
+      '<dl style="margin-top:10px"><dt>Job</dt><dd>' + esc(b.job) + "</dd>" +
+      '<dt>Files</dt><dd class="files">' + b.files.map(esc).join("<br>") + "</dd>" +
+      "<dt>REQUIRES</dt><dd><code>" + esc(b.req) + "</code></dd>" +
+      "<dt>Uses</dt><dd>" + chips(b.uses) + "</dd>" +
+      "<dt>Used by</dt><dd>" + chips(usedBy(id)) + "</dd></dl></div>" +
+      '<div><h3>Numbers tied to it</h3><table class="nums" style="margin-top:10px"><tbody>' + nums + "</tbody></table></div>";
+    drawWires();
+  }
+  function clip(c, d, r) { /* point where the ray from the centre c along d leaves rectangle r */
+    const t = Math.min(Math.abs(d.x) > 1e-6 ? r.w / 2 / Math.abs(d.x) : Infinity, Math.abs(d.y) > 1e-6 ? r.h / 2 / Math.abs(d.y) : Infinity);
+    return { x: c.x + d.x * t, y: c.y + d.y * t };
+  }
+  function rectOf(el, base) { const r = el.getBoundingClientRect(); return { x: r.left - base.left, y: r.top - base.top, w: r.width, h: r.height }; }
+  function wire(ra, rb, cls) {
+    const ca = { x: ra.x + ra.w / 2, y: ra.y + ra.h / 2 }, cb = { x: rb.x + rb.w / 2, y: rb.y + rb.h / 2 };
+    const len = Math.hypot(cb.x - ca.x, cb.y - ca.y) || 1, d = { x: (cb.x - ca.x) / len, y: (cb.y - ca.y) / len };
+    const p = clip(ca, d, ra), q = clip(cb, { x: -d.x, y: -d.y }, rb);
+    return '<line x1="' + p.x.toFixed(1) + '" y1="' + p.y.toFixed(1) + '" x2="' + q.x.toFixed(1) + '" y2="' + q.y.toFixed(1) + '" ' + cls + "/>";
+  }
+  function drawWires() {
+    const svg = $("a-wires"), base = $("map1").getBoundingClientRect();
+    if (!svg || !base.width) return;
+    const ra = rectOf($("a-" + sel), base);
+    let out = '<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--accent)"/></marker>' +
+      '<marker id="ahg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--muted)"/></marker></defs>';
+    B[sel].uses.forEach(k => { out += wire(ra, rectOf($("a-" + k), base), 'stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"'); });
+    usedBy(sel).forEach(k => { out += wire(rectOf($("a-" + k), base), ra, 'stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#ahg)"'); });
+    svg.innerHTML = out;
+  }
+  $("map1").addEventListener("click", e => { const t = e.target.closest(".blk"); if (t) select(t.dataset.b); });
+  $("detail").addEventListener("click", e => { const t = e.target.closest("[data-go]"); if (t) select(t.dataset.go); });
+
+  /* ---------- section 2: routes ---------- */
+  let route = "vib", stop = 0, playing = true, acc = 0;
+  const STEP_MS = 1700;
+  $("routes").innerHTML = Object.keys(ROUTES).map(k => '<button class="btn" data-r="' + k + '" aria-pressed="false">' + ROUTES[k].name + "</button>").join("");
+  function layerOf(b) { return b.indexOf("hw:") === 0 ? "hw" : B[b].L; }
+  function setRoute(k) {
+    route = k; stop = 0; acc = 0;
+    document.querySelectorAll("#routes .btn").forEach(e => e.setAttribute("aria-pressed", String(e.dataset.r === k)));
+    const R = ROUTES[k];
+    $("r-stats").innerHTML = R.stats.map(s => '<div class="stat"><span>' + s[0] + "</span><b>" + esc(s[1]) + "</b></div>").join("");
+    $("route").innerHTML = R.stops.map((s, i) => {
+      const L = layerOf(s[0]), lab = L === "hw" ? s[0].slice(3) : s[0];
+      const src = s[5] ? ' <span class="tag ' + (s[5] === "config" ? "spec" : "meas") + '">' + s[5] + "</span>" : "";
+      return '<li class="stop" id="st' + i + '"><div class="rail"><span class="dot"></span></div><div class="card">' +
+        '<div class="top"><b>' + esc(s[1]) + '</b><button class="bchip L-' + L + '"' + (L === "hw" ? " disabled" : ' data-go="' + s[0] + '"') + ">" + esc(lab) + "</button>" +
+        '<span class="where">' + esc(s[2]) + "</span></div><p>" + esc(s[3]) + "</p>" +
+        (s[4] ? '<span class="num">' + esc(s[4]) + src + "</span>" : "") + "</div></li>";
+    }).join("");
+    drawRoute();
+  }
+  function drawRoute() {
+    const R = ROUTES[route], s = R.stops[stop];
+    R.stops.forEach((_, i) => { const e = $("st" + i); e.classList.toggle("on", i === stop); e.classList.toggle("past", i < stop); });
+    $("r-status").textContent = "Stop " + (stop + 1) + " of " + R.stops.length + " · " + s[1] + " · " + (s[0].indexOf("hw:") === 0 ? s[0].slice(3) : s[0]) + " · " + s[2];
+    $("r-play").textContent = playing ? "Pause" : "Play";
+    $("r-play").setAttribute("aria-pressed", String(playing));
+  }
+  function move(n) { const len = ROUTES[route].stops.length; stop = (stop + n + len) % len; acc = 0; drawRoute(); }
+  $("routes").addEventListener("click", e => { const t = e.target.closest("[data-r]"); if (t) setRoute(t.dataset.r); });
+  $("route").addEventListener("click", e => { const t = e.target.closest("[data-go]"); if (t) { select(t.dataset.go); $("s-map").scrollIntoView({ behavior: "smooth", block: "start" }); } });
+  $("r-play").onclick = () => { playing = !playing; acc = 0; drawRoute(); };
+  $("r-step").onclick = () => { playing = false; move(1); };
+  $("r-back").onclick = () => { playing = false; move(-1); };
+
+  /* ---------- section 3: change radius ---------- */
+  let swap = "led";
+  const marks = new Set();
+  buildMap($("map2"), "b-", false);
+  $("swaps").innerHTML = Object.keys(SWAPS).map(k => '<button class="btn" data-s="' + k + '" aria-pressed="false">' + SWAPS[k].name + "</button>").join("");
+  function drawSwap() {
+    const s = SWAPS[swap], own = swap === "own";
+    document.querySelectorAll("#swaps .btn").forEach(e => e.setAttribute("aria-pressed", String(e.dataset.s === swap)));
+    let n = 0;
+    document.querySelectorAll("#map2 .blk").forEach(e => {
+      const hit = own ? marks.has(e.dataset.b) : !!s.hit[e.dataset.b];
+      if (hit) n++;
+      e.classList.toggle("hit", hit);
+      e.classList.toggle("dim", !hit && (!own || marks.size > 0));
+      e.setAttribute("aria-pressed", String(hit));
+    });
+    $("sw-ex").textContent = s.ex;
+    $("sw-n").textContent = n + " of " + Object.keys(B).length;
+    $("sw-docs").textContent = s.docs;
+    $("sw-tab").innerHTML = swapRows(swap, marks).filter(r => !own || r[1]).map(r => '<tr><td data-l="Block"><code>' + r[0] + '</code></td><td data-l="Changes?">' + (r[1] === "yes" || r[1] === "marked" ? '<b style="color:var(--hot)">' + r[1] + "</b>" : r[1]) + '</td><td data-l="Why" class="note">' + esc(r[2]) + "</td></tr>").join("") ||
+      '<tr><td colspan="3" class="note">No block marked yet. Click blocks in the map above.</td></tr>';
+    $("sw-clear").hidden = !own;
+    $("sw-hint").textContent = own ? "Marked blocks are kept until you clear them or reload." : "";
+  }
+  $("swaps").addEventListener("click", e => { const t = e.target.closest("[data-s]"); if (t) { swap = t.dataset.s; drawSwap(); } });
+  $("map2").addEventListener("click", e => {
+    const t = e.target.closest(".blk"); if (!t) return;
+    if (swap !== "own") { swap = "own"; }
+    const k = t.dataset.b; marks.has(k) ? marks.delete(k) : marks.add(k);
+    drawSwap();
+  });
+  $("sw-clear").onclick = () => { marks.clear(); drawSwap(); };
+
+  /* ---------- section 4: checklist ---------- */
+  const CHECK = [
+    ["Fresh clone builds with zero warnings and all host tests pass; the test count is written in the README.",
+     "source ~/.espressif/tools/activate_idf_v6.1.1.sh >/dev/null 2>&1; export PATH=$IDF_PATH/tools:$PATH\nidf.py set-target esp32s3 && idf.py build\nhost_test/run_tests.sh --clean      # in a plain shell, not the IDF one",
+     "In the working copy today: 129 Tests 0 Failures. The README count must come from your fresh-clone run."],
+    ["The grep for local paths finds nothing.",
+     "grep -rn \"C:\\\\\\\\Users\\|/Users/\" --include=*.md --include=*.c --include=*.h .",
+     "The pattern was written on Windows. This machine is Linux now: think about what a local path looks like here, and about tracked files that are not .md, .c or .h (step 5 says \"any tracked file\")."],
+    ["warnings.txt from clang-tidy is empty, or every remaining finding is justified in docs/log.md.",
+     "idf.py -B build_clang -D IDF_TOOLCHAIN=clang build\nidf.py -B build_clang clang-check --run-clang-tidy-options \"-quiet\"",
+     "SESSION_LOG: 0 findings in project code at T17; earlier runs also showed 2 misc-header-include-cycle in IDF's FreeRTOS headers."],
+    ["Overview table T01–T18 all ☑; docs/verification.md rows all pass.",
+     "", "Row 7 (BMP280 temp_err) is ⚠ today: decide with your coach how to close it."]
+  ];
+  let ticks = [];
+  try { ticks = JSON.parse(localStorage.getItem("em-t18-check") || "[]"); } catch (e) { ticks = []; }
+  function drawCheck() {
+    $("check").innerHTML = CHECK.map((c, i) => '<li class="' + (ticks[i] ? "done" : "") + '"><label for="ck' + i + '"><input type="checkbox" id="ck' + i + '"' + (ticks[i] ? " checked" : "") + "> " + esc(c[0]) + "</label>" +
+      (c[1] ? "<pre>" + esc(c[1]) + "</pre>" : "") + '<span class="note">' + esc(c[2]) + "</span></li>").join("");
+  }
+  $("check").addEventListener("change", e => {
+    const i = +e.target.id.slice(2); ticks[i] = e.target.checked;
+    try { localStorage.setItem("em-t18-check", JSON.stringify(ticks)); } catch (err) { /* private mode: ticks live until reload */ }
+    e.target.closest("li").classList.toggle("done", e.target.checked);
+  });
+
+  /* ---------- start ---------- */
+  const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (reduce) playing = false;
+  select(sel); setRoute("vib"); drawSwap(); drawCheck();
+  const ro1 = new ResizeObserver(() => drawWires()); ro1.observe($("map1"));
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(200, now - last); last = now;
+    if (playing) { acc += dt * +$("r-speed").value; if (acc >= STEP_MS) move(1); }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>

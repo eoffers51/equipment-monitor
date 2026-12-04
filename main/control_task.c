@@ -266,6 +266,7 @@ static struct {
     int64_t wake_us; /* when the last sleep ended (-1: no sleep yet), for awake_max */
     int64_t awake_max_us;
     int32_t temp_centi;
+    bool bmp_had_data; /* T18: a real BMP280 result exists, so raw 0x80000 is data (24.15 degC) */
     uint32_t cycles, i2c_err, resync;              /* per second */
     uint32_t wake_timer, wake_gpio, wake_other;    /* per second: real sleeps by wake cause */
     uint32_t skip_short, skip_pin, rejected, busy; /* per second: passes that did not sleep */
@@ -357,8 +358,13 @@ static void standby_cycle(window_stats_t *ws, uint32_t t_ms)
     const sampler_config_t *cfg = sampler_config();
     if (cfg->bmp != HAL_I2C_DEV_INVALID) {
         int32_t adc_t = 0;
-        const esp_err_t terr = bmp280_read_raw_temp(cfg->bmp, &adc_t);
+        esp_err_t terr = bmp280_read_raw_temp(cfg->bmp, &adc_t);
+        /* T18: 0x80000 is a real reading (24.15 degC) once any result exists; see sampler_task.c. */
+        if (terr == BMP280_ERR_NO_DATA && s_sb.bmp_had_data) {
+            terr = ESP_OK;
+        }
         if (terr == ESP_OK) {
+            s_sb.bmp_had_data = true;
             s_sb.temp_centi = bmp280_calc_temp_centi(&cfg->calib, adc_t);
             analysis_feed_temp(&s_sb.an, s_sb.temp_centi);
         } else if (terr != BMP280_ERR_NO_DATA) {

@@ -54,9 +54,9 @@ The spec's hard numbers (≤ 50 µs deviation, count every lost sample) are obse
 - FIFO (S1) can be added later behind the same `sampler` interface to compare CPU load.
 
 ## Action Items
-1. [ ] T06: MPU in PLL clock mode, DLPF on, `SMPLRT_DIV = 0`, ±2 g, verify 1 g at rest.
-2. [ ] T07: INT configured push-pull active-high, latched, cleared by any read; ISR + sampler task; stats line every second (`samples lost i2c_err dt_min dt_max read_max`).
-3. [ ] T17: 10-minute soak confirms `lost = 0`, `|dt − 1000| ≤ 50 µs`.
+1. [x] T06: MPU in PLL clock mode, DLPF on, `SMPLRT_DIV = 0`, ±2 g, verify 1 g at rest.
+2. [x] T07: INT configured push-pull active-high, latched, cleared by any read; ISR + sampler task; stats line every second (`samples lost i2c_err dt_min dt_max read_max`).
+3. [x] T17: 10-minute soak confirms `lost = 0`, `|dt − 1000| ≤ 50 µs` (after the amendment below; docs/verification.md rows 3–5).
 
 ## Amendment 2026-11-28 (T07 bench findings, user's decision)
 
@@ -67,3 +67,12 @@ What the T07 bench showed about the latched INT (push-pull, active high, `LATCH_
 3. **Logging stays out of the sampler.** The sampler hands a once-a-second report to a 1-slot static queue (`xQueueOverwrite`), and app_main prints it on core 0. With `ESP_LOGI` in the sampler, `dt_max` was 4–5 ms.
 4. **Core 1 for the I2C interrupt, plus `CONFIG_I2C_ISR_IRAM_SAFE=y`.** The I2C bus and the sensor bring-up run inside the sampler task, so the I2C interrupt is allocated on core 1. The IRAM option was what fixed the 510–630 µs reads (shared flash cache): `read_max` is now ≈ 370–410 µs.
 5. **The sensor clock is the reference.** This MPU runs at 1001.4 Hz (`dt_avg` 998.64 µs, +0.14 %), so a correct count is `samples ≈ 10⁶ / dt_avg`, not exactly 1000.
+
+## Amendment 2026-12-04 (T17 soak, user's decisions)
+
+The T17 soak found two start-up gaps in the data path. Both are fixed by the same rule: **prepare the sensor first, then start measuring.**
+
+1. **Boot: clear the latch right after arming the ISR.** INT is already latched high when the edge ISR is armed (the MPU has been sampling since configure), so no edge comes until the 100 ms timeout and recovery read of item 2 in the T07 amendment. That showed up as `samples=901 no_int=1` in the first second. **Decision (a):** one throw-away read right after `hal_gpio_edge_start()`, then `hal_gpio_edge_done()`. It must come after arming: a read before it could let the latch close again unseen. Result: first second `samples=1002 no_int=0`. The recovery read stays as the fallback.
+2. **Standby → active: let the clock settle before data-ready.** After `PWR_MGMT_1` selects the X-gyro PLL (the gyros were off in cycle mode), the chip changes clock source over a few ms and stretches the sample intervals made meanwhile. Measured with a temporary per-resume log, 5 of 5 resumes: one dt of 1050–1051 µs at 2–6 ms and one of 1012–1013 µs at 17–20 ms, then clean. The soak saw 1051–1053 µs in 18 of 20 resumes and once 4998 µs with 4 lost. None of the long intervals had a short partner, so the sensor was late, not the CPU. **Decision (a):** `mpu6050_set_active()` is split into `mpu6050_set_active_clock()` and `mpu6050_data_ready_enable()`. The sampler waits `MPU6050_CLOCK_SETTLE_MS` (30 ms) between them, *after* the handoff ack, so the control task is never held up. `set_active()` (both at once) stays for the recovery path in `control_task.c`. Result: 993–1001 µs, `lost=0` over 5 resumes.
+
+Rejected: using the internal oscillator always (no switch, but the whole 1 kHz stream would be on a different clock and every number would have to be measured again), and leaving the first 25 ms after a resume out of the statistics (hides a real interval instead of removing it).

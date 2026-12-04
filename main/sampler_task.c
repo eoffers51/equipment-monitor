@@ -305,6 +305,7 @@ static void sampler_task(void *arg)
     int16_t y = 0;
     int16_t z = 0;
     int32_t temp_centi = 0;
+    bool bmp_had_data = false; /* T18: see the 0x80000 rule at the BMP280 read below */
     int64_t next_log_us = hal_time_now_us() + ((int64_t)APP_SAMPLER_STATS_PERIOD_MS * US_PER_MS);
     s_ready = true;
 
@@ -422,12 +423,20 @@ static void sampler_task(void *arg)
                 if (sample_no >= APP_SAMPLER_TEMP_EVERY) {
                     sample_no = 0U;
                     int32_t adc_t = 0;
-                    const esp_err_t terr = bmp280_read_raw_temp(s_cfg.bmp, &adc_t);
+                    esp_err_t terr = bmp280_read_raw_temp(s_cfg.bmp, &adc_t);
+                    /* T18 bench find: raw 0x80000 is the reset value ("no data yet") but ALSO a real
+                     * reading, 24.15 degC with this chip's calibration (bmp280.h). Every pass through
+                     * 24.15 degC was counted as temp_err. Rule from bmp280.h: after the first real
+                     * result the registers never return to the reset value, so 0x80000 is data. */
+                    if (terr == BMP280_ERR_NO_DATA && bmp_had_data) {
+                        terr = ESP_OK; /* adc_t was written for this code too */
+                    }
                     if (terr == ESP_OK) {
+                        bmp_had_data = true;
                         temp_centi = bmp280_calc_temp_centi(&s_cfg.calib, adc_t);
                         st.temp_reads++;
                         analysis_feed_temp(&s_analysis, temp_centi);
-                    } else {
+                    } else if (terr != BMP280_ERR_NO_DATA) { /* NO_DATA here: before the first conversion */
                         st.temp_err++;
                         count_i2c_fault();
                     }

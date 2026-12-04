@@ -630,3 +630,13 @@ Full table with log lines: `docs/verification.md`.
 ### Control questions
 
 Deferred to the end of the project (learner's decision, 2026-11-29).
+
+## T18 Final review + documentation (2026-12-04, in progress)
+
+### Results
+
+- Fresh clone of 37a678e: `set-target` + `build` with 0 warnings, `run_tests.sh --clean` 129 tests 0 failures (prediction "builds clean": right).
+- clang-tidy: 0 findings in project code. The 7 remaining `misc-header-include-cycle` warnings are all in ESP-IDF's own `freertos/esp_additions/include/freertos/idf_additions.h` (FreeRTOS.h ↔ idf_additions.h), not in this repo; justified, not fixed.
+- Found and fixed: the BMP280 "read errors" (verification row 7) were raw `0x80000` = 24.15 °C counted as "no data". Wiggle test (0 errors in 149 s) and plastic-vs-skin test ruled out wiring and skin; all bursts were at 24.07–24.23 °C. After the fix: 0 errors over two passes through 24.15 °C.
+- README rewritten for the reviewer (spec §1–§9 → how → proof), ADR-001/002 amendments, action items ticked, TASKS.md commands for Linux, `.vscode/settings.json` untracked.
+- Open: retrospective and all control questions (T07–T18), done separately (learner's decision).

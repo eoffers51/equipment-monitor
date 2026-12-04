@@ -50,9 +50,9 @@ Separating `bmp280_calc` (≈ 40 lines) from `bmp280` looks pedantic, but it is 
 - The enforcement test from the clean-arch skill (add `#include "driver/gpio.h"` to a logic file, expect a build error, remove) is part of T02's Verified result.
 
 ## Action Items
-1. [ ] T02: create the skeleton (all component folders with CMakeLists and empty headers), prove the dependency rule.
+1. [x] T02: create the skeleton (all component folders with CMakeLists and empty headers), prove the dependency rule.
 2. [x] T05 (2026-11-10): `host_test/` created with `bmp280_calc`; later tasks add `analysis`, `button_decoder`, `monitor_fsm`, `indicator`, `blackbox`.
-3. [ ] T18: `README.md` "how the code works" diagram of these layers.
+3. [x] T18: `README.md` "how the code works" diagram of these layers.
 
 ## Amendment 2026-11-06: component name `board_hal`
 The HAL component is named `board_hal`, not `hal`. ESP-IDF ships its own `hal` component (a common requirement of every component); a project component with the same name would replace it and break the build (ESP-IDF build-system docs, "Multiple Components with the Same Name"). File and function prefixes stay `hal_*`.

@@ -5,7 +5,7 @@ Companion to `TASK.md` (the spec). Section numbers like **§2** refer to that fi
 **Rules**
 - Do tasks in order. A task is done only when its **Verified result** is met and recorded in `docs/log.md` (date, measured numbers, photo/video if useful). Measured values come from the meter (`meter-tech`), the bench camera (`bench-eye`), the serial log (`build-ops`) or a host-test run; never from memory.
 - Answer the **control questions** in chat in your own words before moving on; the coach writes the approved answers into `docs/log.md`. The answers are never written anywhere else in the repo.
-- Logic components (`bmp280_calc`, `analysis`, `button_decoder`, `monitor_fsm`, `indicator`, `blackbox`) get host tests in `host_test/` (created in **T05**). A task that touches one of them is not done until `.\host_test\run_tests.ps1` passes.
+- Logic components (`bmp280_calc`, `analysis`, `button_decoder`, `monitor_fsm`, `indicator`, `blackbox`) get host tests in `host_test/` (created in **T05**). A task that touches one of them is not done until `host_test/run_tests.sh` passes (Windows until 2026-11-28: `.\host_test\run_tests.ps1`).
 - When T01–T18 are all done, the project is done. S1–S5 are optional.
 
 **Hard constraints (quote these in `CLAUDE.md`)**
@@ -19,7 +19,7 @@ Companion to `TASK.md` (the spec). Section numbers like **§2** refer to that fi
 8. §8 / ADR-004: standby = 100 ms light-sleep cycle, MPU cycle mode 20 Hz, BMP280 forced mode; deep sleep after 60 s idle in standby, EXT1 `ANY_LOW` on GPIO4 | GPIO5, wait for button release first; never sleep in Alarm.
 9. §9: press-edge → LED ≤ 20 ms active / ≤ 50 ms standby (logged `lat_us`); `|dt − 1000| ≤ 50 µs` between samples; free heap at 600 s equals free heap at 60 s; no `malloc` after init.
 10. Layout per ADR-006: `driver/`, `esp_sleep`, `esp_timer`, `esp_task_wdt`, `esp_system`, `esp_attr`, `gptimer`, `ledc`, `i2c_master`, `rtc_io` headers only under `components/board_hal/`; logic components include nothing from ESP-IDF or FreeRTOS and compile with `gcc -Wall -Wextra -Werror -std=c11`.
-11. Build: `. C:\Espressif\tools\Microsoft.v6.0.2.PowerShell_profile.ps1 *> $null; idf.py build` must finish with zero warnings; `idf.py -B build_clang ... clang-check` is run before closing any task that changed C code. Never `idf.py monitor` from Claude.
+11. Build: `source ~/.espressif/tools/activate_idf_v6.1.1.sh; export PATH=$IDF_PATH/tools:$PATH; idf.py build` (Linux, IDF v6.1.1 since 2026-11-28; was the v6.0.2 PowerShell profile on Windows) must finish with zero warnings; `idf.py -B build_clang ... clang-check` is run before closing any task that changed C code. Never `idf.py monitor` from Claude.
 
 ---
 
@@ -163,7 +163,7 @@ Steps:
 - Log: `bmp280: id=0x58` (or `0x60`), `dig_T1=… dig_T2=… dig_T3=…` all non-zero and not 0xFFFF, `ctrl_meas=0x27 config=0x00` read back.
 - Datasheet-computed ODR written in `docs/log.md` and ≥ 150 Hz; measured `bmp280: reads/s=166 ± 5`.
 - Temperature plausible (15–30 °C) and within ±1.0 °C of the meter in temperature mode (the meter has it; if `meter-tech` cannot read that mode yet, the user reads the display and quotes it); finger touch raises it by ≥ 2 °C within 20 s and it falls back afterwards.
-- `.\host_test\run_tests.ps1` builds with `-Wall -Wextra -Werror -std=c11` and reports ≥ 4 passing tests, 0 failing.
+- `host_test/run_tests.sh` (then: `.\host_test\run_tests.ps1`) builds with `-Wall -Wextra -Werror -std=c11` and reports ≥ 4 passing tests, 0 failing.
 
 **Control questions**
 1. In the integer compensation, which intermediate product would overflow a 32-bit signed integer if the raw value and `dig_T2` were at their limits, and how does the reference code avoid it?
@@ -483,13 +483,13 @@ Steps:
 Steps:
 1. `README.md`: what it is, bench photo, wiring summary (from `docs/pins.md`; `docs/wiring.svg` via the wiring-docs skill if wanted), how to build/flash, how to run the host tests, the layer diagram from ADR-006, the verification table.
 2. `docs/` complete: `pins.md` (with measured values from T01), `fsm.md`, `verification.md`, `log.md` with every control question answered, ADRs updated with "Status: Accepted" and any deviation noted.
-3. Fresh clone into a new folder: `idf.py set-target esp32s3 && idf.py build`, `.\host_test\run_tests.ps1 -Clean`, clang-tidy run on `build_clang/` with findings fixed.
+3. Fresh clone into a new folder: `idf.py set-target esp32s3 && idf.py build`, `host_test/run_tests.sh --clean`, clang-tidy run on `build_clang/` with findings fixed.
 4. Short retrospective in `docs/log.md`: what went wrong, what you would do differently, which ADR you would change.
 5. Public repo check: no personal data, no local absolute paths in any tracked file; repo on `eoffers51`; all T01–T18 ticked in the overview table.
 
 **Verified result**
 - Fresh clone builds with zero warnings and all host tests pass (test count written in the README).
-- `grep -rn "C:\\\\Users\|/Users/" --include=*.md --include=*.c --include=*.h .` finds nothing.
+- `grep -rn "C:\\\\Users\|/Users/" --include=*.md --include=*.c --include=*.h .` finds nothing (on Linux also `git ls-files | xargs grep -l /home/`, which covers every tracked file).
 - `warnings.txt` from clang-tidy is empty or every remaining finding is justified in `docs/log.md`.
 - Overview table T01–T18 all ☑; `docs/verification.md` rows all pass.
 

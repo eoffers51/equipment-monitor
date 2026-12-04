@@ -47,7 +47,7 @@ A 1 s timeout is short for a system that also light-sleeps; it is acceptable bec
 ## Action Items
 1. [x] T14 (2026-11-29): Kconfig, subscriptions, feed-on-success in both tasks, ISR hook → RTC culprit struct, boot-time RESET entry with culprit, red flash code in `indicator`.
 2. [x] T14 (2026-11-29): three tests — chord 3 s (TASK_WDT, culprit `control`), chord 6 s (PANIC), INT wire pulled (TASK_WDT, culprit `sampler`).
-3. [ ] T17: 10-minute soak with zero false triggers (a first 10.6-min soak in T14 had 0 triggers).
+3. [x] T17: 10-minute soak with zero false triggers (T14: 10.6 min, 0 triggers; T17: 660 s, 0 triggers).
 
 ## Amendment 2026-11-29 (T14)
 - No `hal_wdt_init()`: IDF's own init (`CONFIG_ESP_TASK_WDT_INIT=y`) already applies the Kconfig values; `hal_wdt_subscribe_self()` (no name, the TWDT uses the task name) and `hal_wdt_feed()` only.

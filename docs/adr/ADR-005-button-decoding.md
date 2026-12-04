@@ -57,9 +57,9 @@ The 20 ms budget is met for every *press edge* (ACK action, MODE feedback). The 
 - Double-press window (300 ms) and debounce (8 ms) are `#define`s in `app_config.h` and test parameters on the host.
 
 ## Action Items
-1. [ ] T10: `hal_tick` (gptimer 1 kHz) + `hal_gpio_button_read()`; decoder + ≥ 10 host tests; serial log of every event with `lat_us`.
-2. [ ] T12: FSM consumes the events; latency table (20 presses each mode).
-3. [ ] T15: latency re-measured in standby (≤ 50 ms).
+1. [x] T10: `hal_tick` (gptimer 1 kHz) + `hal_gpio_button_read()`; decoder + ≥ 10 host tests; serial log of every event with `lat_us`.
+2. [x] T12: FSM consumes the events; latency table (20 presses each mode).
+3. [x] T15: latency re-measured in standby (≤ 50 ms): 7.7 ms max (T15), 7 693 µs over 22 presses (T17).
 
 ## Amendment 2026-11-29 (T10 checkpoint 1, confirmed by the learner)
 

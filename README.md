@@ -1,42 +1,156 @@
-# Equipment Health Monitor
+# Equipment Health Monitor (ESP32-S3)
 
-ESP32-S3 firmware (ESP-IDF v6.0.2, plain C) that watches another machine: vibration from an MPU-6050 (GY-521) at 1 kHz and temperature from a BMP280-class sensor (the module on the bench is a BME280, chip id 0x60), two operator buttons, four status LEDs, a crash-surviving black box, watchdog self-monitoring and deep sleep. A Beetroot Academy learning project; the spec is in [TASK.md](TASK.md) and the task list in [TASKS.md](TASKS.md).
+This firmware watches a machine's **vibration** (MPU-6050, 1 kHz) and **temperature** (BMP280-class sensor; the module on the bench is a BME280). It has two buttons, four LEDs, a black box that survives crashes, watchdog self-monitoring and deep sleep.
+It is written in plain C on **ESP-IDF v6.1.1** for the ESP32-S3-DevKitC-1 (YD-ESP32-S3 clone).
 
-## Wiring
+**For the reviewer (about 15 min):** the **Spec answers** section below takes each section of [TASK.md](TASK.md) and give the requirement, how it is built (file and function), and the bench proof. The full measured table, with the log line for each value, is in [docs/verification.md](docs/verification.md). Each task's numbers are in [docs/log.md](docs/log.md).
+
+| | |
+|---|---|
+| Build | `idf.py build`: **0 warnings** (checked on a fresh clone) |
+| Host tests | **129 tests, 0 failures**: 6 hardware-free components, Unity + gcc `-Wall -Wextra -Werror -std=c11` |
+| Lint | clang-tidy: **0 findings in project code** |
+| Spec check | 12 of 12 rows in `docs/verification.md` pass (10-min soak, 2026-12-04) |
+
+## Architecture
+
+```mermaid
+flowchart TB
+    subgraph APP["main/ : tasks and glue"]
+        SAMP["sampler_task<br/>core 1, prio 10<br/>1 kHz reads"]
+        CTRL["control_task<br/>core 0, 10 ms loop"]
+        BTN["buttons<br/>1 kHz timer ISR"]
+        MAIN["main.c<br/>boot, black box"]
+    end
+    subgraph LOGIC["logic: pure C11, host-tested"]
+        AN["analysis + threshold"]
+        BD["button_decoder"]
+        FSM["monitor_fsm"]
+        IND["indicator"]
+        BB["blackbox"]
+        BC["bmp280_calc"]
+    end
+    DRV["drivers: mpu6050, bmp280"]
+    HAL["board_hal: the only code with driver/* and esp_* system calls"]
+    SAMP --> AN & BC & DRV
+    SAMP -- "50 ms window results (queue)" --> CTRL
+    BTN --> BD
+    BTN -- "button events (queue)" --> CTRL
+    CTRL --> FSM & IND & BB
+    MAIN --> BB
+    DRV --> HAL
+    APP --> HAL
+```
+
+- **Sampler (core 1):** wakes on every MPU data-ready interrupt, reads the sample, and sends one result per 50 ms window to the control task.
+- **Control task (core 0):** runs every 10 ms. It applies thresholds, runs the FSM, and drives the LEDs, black box, standby and sleep.
+- **Logic components:** take plain values and return results. They have no ESP-IDF headers, so they compile and are tested on a PC. The build enforces this: a logic component has no `REQUIRES`.
+- **Decisions:** [docs/adr/](docs/adr/) (ADR-001…006, each with amendments from the bench). Device states: [docs/fsm.md](docs/fsm.md).
+
+## Spec answers (§1–§9)
+
+### §1 Measurement
+
+| Requirement | How it is built | Proof |
+|---|---|---|
+| Vibration at 1000 Hz from data-ready or FIFO | The MPU INT pin (latched, push-pull) triggers an IRAM edge ISR. The ISR timestamps the edge and notifies the sampler task, which does one 6-byte read per sample. There is no polling. (`hal_gpio` edge ISR, `main/sampler_task.c`, ADR-001) | 1001–1002 samples/s; interval **991–1003 µs** over 10 min |
+| Temperature at the highest rate, ≥ 50 Hz | BMP280 in normal mode (oversampling ×1, 0.5 ms standby). It is read after every 6th MPU sample, inside the same 1 ms slot. | **166.7 Hz** (`temp_reads=167`/s) |
+| Both sensors on one I2C bus at 400 kHz | One bus, owned by the sampler (in standby, by the control task: one owner at a time, handed over with an ack) | SCL 400.0 kHz on the logic analyzer (T04) |
+| No sample lost; losses counted (FIFO overflow, I2C errors) | `lost` comes from gaps in the ISR timestamps (`round(dt/1000) − 1`). `i2c_err`, `no_int` (timeout + recovery read) and `ovr` are counted too. The once-per-second log goes through a 1-slot queue, so the sampler never blocks on printing. | 10-min soak: `lost=0 i2c_err=0 no_int=0` |
+
+### §2 Analysis
+
+| Requirement | How it is built | Proof |
+|---|---|---|
+| RMS of dynamic acceleration (gravity removed) | `analysis`: a per-axis EMA (α = 1/256) tracks gravity. The magnitude of (sample − gravity) gives the RMS over 50-sample windows, in mg. | at rest 5–6 mg, shaking 539–973 mg; host test with a 50 Hz sine: −0.2 % |
+| Temperature mean | `analysis`: mean of the readings in the same window | at rest 21.28–21.30 °C |
+| Warning and alarm thresholds | `threshold`: vibration 150 / 300 mg; temperature ambient + 3 / + 6 °C (`app_config.h`) | |
+| Spike ≤ 20 ms ignored, > 200 ms triggers | The level changes only when its timer passes `APP_QUALIFY_MS` = 200 ms (the 5th 50 ms window). | host test: 20 ms spike at 3000 mg → no change, 250 ms → ALARM at 201 ms; bench 200 ms |
+| No flicker (hysteresis) | Separate on/off levels: vibration 150/120 and 300/250 mg; temperature +3/+2 and +6/+5 °C | finger test: WARNING on at 24.54 °C, off only at 23.29 °C |
+
+### §3 Device states
+
+| Requirement | How it is built | Proof |
+|---|---|---|
+| Normal, Warning, Alarm, Alarm Acknowledged, Standby, Sleep | `monitor_fsm`: one table of `{next state, actions}` cells, specified in [docs/fsm.md](docs/fsm.md). `control_task.c: apply()` is the only place where actions take effect. | 41 FSM host tests; 98 state changes on the bench, all as in fsm.md |
+| Acknowledged alarm → Normal when the signals are normal; a new exceedance → Alarm | ALARM_ACK leaves on the level going back to NORMAL; a new ALARM level gives ALARM again | bench: `ALARM->ALARM_ACK ev=ACK_PRESS` (T17) |
+
+### §4 Buttons
+
+| Requirement | How it is built | Proof |
+|---|---|---|
+| ACK = acknowledge; MODE short = active/standby; hold > 2 s = sleep; double = dump | `button_decoder`, fed from a 1 kHz gptimer ISR (`main/buttons.c`, all in IRAM): 8-sample debounce, double press within 300 ms, long press 2000 ms. Events go through a FIFO and a queue to the control task. | 26 decoder host tests; ISR 3.2 µs idle |
+| Each press triggers exactly once | One event per edge, decided in the decoder state machine; a chord is classified on release (ADR-005). A button held at wake-up is marked "already held", so the wake press is not used again. | bench: every press logged once; `isr_drops=0 fifo_ovf=0` |
+
+### §5 Indication
+
+| Requirement | How it is built | Proof |
+|---|---|---|
+| Green = alive, steady slow blink | `indicator`: 500/1000 ms active; a 100 ms flash every 2 s in standby | |
+| Yellow = warning; red fast blink in alarm, solid when acknowledged | `indicator`: red 100/200 ms in ALARM, on in ALARM_ACK | |
+| Blue brightness ∝ vibration | LEDC 5 kHz, 8 bit; duty = RMS above a 10 mg noise floor, full at 400 mg | rest duty 0, shaking 255 |
+| After a fault reboot, red flashes the reset-cause code | `hal_sys_reset_was_fault()` → `indicator_start_reset_code(esp_reset_reason)`: flashes 200 ms on / 300 ms off, then a 1 s pause | crash → 4 flashes (PANIC), hang → 6 flashes (TASK_WDT); no flashes after a power-on or software reset |
+
+### §6 Black box
+
+| Requirement | How it is built | Proof |
+|---|---|---|
+| The last 64 timestamped events (state changes, buttons, exceedances, faults incl. I2C, sleep/wake, reboots) | `blackbox`: a ring of 64 × 8-byte records (t_ms, type, arg, aux) in a 532-byte store. The control task is the only writer. | 14 host tests (ring wrap, 64-entry limit) |
+| Survives reboot, crash and sleep; clean after power loss | The store sits in **RTC no-init RAM** (`hal_rtcmem`, ADR-002) with a magic word and **CRC-16** (written by hand, no `esp_rom_crc`). At boot, `blackbox_open()` keeps the log if it is valid and wipes it if not. | SW reset → `RESTORED count=15 boot=2`; USB unplugged 10 s → `FRESH (magic)`, only the reset entry |
+| Corrupted log detected, not shown | magic → CRC → index check | one flipped byte → `FRESH (crc)` |
+| First entry after every start = reset reason | `main.c` adds `RESET <reason>` before any task starts, plus the watchdog culprit when there is one | every dump starts with `RESET n` |
+| Dump to the console | MODE double press. It prints from a copy, 2 lines per 10 ms pass, so buttons stay fast during a dump. | press during a dump: about 15 ms |
+
+### §7 Self-monitoring
+
+| Requirement | How it is built | Proof |
+|---|---|---|
+| A hang is noticed within 1 s, the culprit logged, the device reboots | **Task watchdog**, 1 s, with panic (`sdkconfig.defaults`). The sampler feeds it **only after a real data-ready sample**; the control task feeds it once per loop. The ISR hook `esp_task_wdt_isr_user_handler()` saves the culprit's name to RTC RAM, and the next boot logs it. (ADR-003) | hang: 997 / 995 ms → `RESET 6 (TASK_WDT) culprit=control` |
+| Includes a stalled sensor read | Recovery reads after a timeout do **not** feed the watchdog, so a dead sensor is reported. | INT wire pulled → culprit `sampler` after ≈ 0.95 s |
+| Both buttons 3 s = hang, 6 s = crash | The decoder classifies the chord on release → `simulate_hang()` (endless loop) / `simulate_crash()` (`abort()`) | crash → `RESET 4 (PANIC)`, 4 red flashes |
+
+### §8 Power saving
+
+| Requirement | How it is built | Proof |
+|---|---|---|
+| Standby: 10 Hz, CPU sleeps between samples, sensors in low-power modes | MODE parks the sampler. The control task then puts the MPU in **cycle mode** (20 Hz wake) and the BMP280 in **forced mode**, and does one sample per 100 ms with **light sleep** until the next deadline (`hal_sleep_light_until`, ADR-004). | 10 cycles/s, `sleep: TIMER=10`/s |
+| Never sleep during an alarm | A warning in STANDBY already switches back to active, so ALARM can't start in standby. | 0 standby/sleep lines from WARNING through ALARM and ALARM_ACK |
+| 60 s idle in standby → deep sleep, sensors asleep, any button wakes, sleep-cycle count kept | `standby_idle_check()` (any button event restarts the timer). `enter_deep_sleep()`: MPU sleep, BMP280 sleep, LEDs off, wait for release, EXT1 wake on GPIO4 or GPIO5, count kept in the black-box header | idle 60.00 s ×3; cycles 1/2/3; GPIO4/5 3.2 V and LEDs 0 V in deep sleep |
+| Back to active without glitches | The MPU clock (PLL) settles 30 ms before data-ready is turned back on (ADR-001, T17 amendment). | interval after a resume 993–1001 µs (it was 1051 µs before the fix) |
+
+### §9 Timing and resources
+
+| Requirement | Limit | Measured (T17) |
+|---|---|---|
+| Button → LED, active | ≤ 20 ms | **≤ 8.4 ms** (94 presses; 7 ms of it is the debounce) |
+| Button → LED, standby | ≤ 50 ms | **≤ 7.7 ms** (22 presses) |
+| Sample interval jitter | ±50 µs | **991–1003 µs** (timestamps taken in the ISR) |
+| Free heap does not drop over 10 min | flat | **372 916 B** at 60, 600 and 660 s; tasks and queues are created once at boot, no `malloc` after that |
+
+## Known limits (honest list)
+
+- **The vibration alarm is not latched** (a learner decision in T11). It ends 50–450 ms after the shaking stops, which is hard to acknowledge by hand. The temperature alarm stays on long enough. Latching it would be one FSM cell.
+- **This board loses RTC RAM on an EN reset** (RST button, flashing, sometimes opening the serial port). The black box survives software resets, crashes, watchdog resets and deep sleep, as §6 needs (ADR-002 amendment).
+- The full 10-minute soak ran on the firmware *before* the last two fixes (resume clock settle, BMP280 raw `0x80000` = 24.15 °C). Both fixes were then checked in short runs.
+
+## Hardware
 
 ![Wiring](docs/wiring.svg)
 
-Everything sits on header J1 of the YD-ESP32-S3 (ESP32-S3-DevKitC-1 clone). Pin budget and the reasons behind each pin: [docs/pins.md](docs/pins.md). Parts: [docs/bom.md](docs/bom.md).
+| Signal | GPIO | Notes |
+|---|---|---|
+| BTN_ACK / BTN_MODE | 4 / 5 | to GND, internal pull-up; RTC pins for the deep-sleep wake |
+| I2C SDA / SCL | 8 / 9 | both sensors, 400 kHz, pull-ups on the modules |
+| MPU INT | 10 | data-ready, active high |
+| LED green / yellow / red / blue | 11 / 12 / 13 / 14 | 100 Ω to GND; blue on LEDC PWM |
 
-| Signal | GPIO | J1 pin | Notes |
-|---|---|---|---|
-| BTN_ACK | 4 | 4 | to GND, internal pull-up, pressed = LOW, RTC-capable (deep-sleep wake) |
-| BTN_MODE | 5 | 5 | same |
-| DBG (optional) | 6 | 6 | scope test point |
-| I2C SDA | 8 | 12 | both sensors, 400 kHz, pull-ups on the modules |
-| I2C SCL | 9 | 15 | |
-| MPU INT | 10 | 16 | MPU-6050 data-ready, active high |
-| LED green / yellow / red | 11 / 12 / 13 | 17 / 18 / 19 | through 100 Ω to GND, active high |
-| LED blue | 14 | 20 | through 100 Ω, LEDC PWM 5 kHz, 8 bit |
-| 3V3 / GND | – | 1 / 22 | both sensor modules on 3V3 |
+Everything is on header J1. Pin reasons: [docs/pins.md](docs/pins.md); parts: [docs/bom.md](docs/bom.md).
 
-## Build and flash
+## Build, flash, test
 
-```powershell
-. C:\Espressif\tools\Microsoft.v6.0.2.PowerShell_profile.ps1
-idf.py set-target esp32s3   # only if sdkconfig is missing
-idf.py build
-idf.py -p COM5 flash monitor
+```bash
+source ~/.espressif/tools/activate_idf_v6.1.1.sh && export PATH=$IDF_PATH/tools:$PATH
+idf.py set-target esp32s3 && idf.py build      # settings come from sdkconfig.defaults
+idf.py -p /dev/ttyACM0 flash monitor           # Ctrl+] to leave
+host_test/run_tests.sh --clean                 # in a shell WITHOUT the IDF environment
 ```
-
-## Layout
-
-- `main/`: thin `app_main`, `board_pins.h` (all pins), `app_config.h` (rates, windows).
-- `components/board_hal/`: the only code that touches ESP-IDF drivers and system APIs.
-- `components/mpu6050`, `bmp280`: sensor drivers on top of the HAL.
-- `components/analysis`, `button_decoder`, `monitor_fsm`, `indicator`, `blackbox`, `bmp280_calc`: hardware-free logic, host-tested.
-- `docs/adr/`: design decisions. `docs/log.md`: learning log with bench measurements.
-
-## Status
-
-See the task table in [TASKS.md](TASKS.md).

@@ -81,3 +81,6 @@ Desktop.ini
 warnings.txt
 html_report/
 build_clang/
+
+# Editor settings for one machine (IDF path differs per install)
+.vscode/settings.json

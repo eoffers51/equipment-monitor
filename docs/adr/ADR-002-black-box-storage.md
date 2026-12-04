@@ -53,6 +53,17 @@ The spec draws a line between "reset of any kind, including sleep" (keep) and "p
 - Reads from the dump path happen in the control task; the only ISR writer is the watchdog culprit struct, which is separate and tiny.
 
 ## Action Items
-1. [ ] T13: `hal_rtcmem_blackbox()` returns the `RTC_NOINIT_ATTR` buffer; `blackbox` component + host tests (ring wrap, CRC detect, fresh start, 64-entry limit).
-2. [ ] T13: dump on MODE double press; first entry after boot = reset reason (+ culprit from ADR-003).
-3. [ ] T16: sleep-cycle counter in the header; SLEEP/WAKE entries.
+1. [x] T13: `hal_rtcmem_blackbox()` returns the `RTC_NOINIT_ATTR` buffer; `blackbox` component + host tests (ring wrap, CRC detect, fresh start, 64-entry limit).
+2. [x] T13: dump on MODE double press; first entry after boot = reset reason (+ culprit from ADR-003).
+3. [x] T16: sleep-cycle counter in the header; SLEEP/WAKE entries.
+
+## Amendment 2026-12-04 (T13 implementation and bench findings, recorded in T18)
+
+What was built differs from the API sketch in **Consequences**. The learner accepted these changes in T13:
+
+- **A handle instead of globals:** `blackbox_t` holds the buffer pointer. `blackbox_open(&bb, buf, len, &why)` returns FRESH / KEPT, and `why` names the check that failed. Every other function takes `&bb`. The header also has `blackbox_boot()`, `blackbox_sleep_cycles()` / `blackbox_sleep_cycle_inc()` (T16), `blackbox_type_name()` and `blackbox_why_name()`.
+- **A visitor dump:** `blackbox_dump(&bb, fn, ctx)` plus `blackbox_dump_part(&bb, first, max, fn, ctx)`. Printing 16 lines in one pass took 87.6 ms, so the control task dumps a copy 2 lines per pass (`APP_BB_DUMP_LINES_PER_PASS`), with the header in its own pass (longest pass 6.96 ms).
+- **Store layout:** 532 bytes, checked in the order magic → CRC → index. The CRC is CRC-16/CCITT-FALSE, computed bitwise. Each `blackbox_add()` costs about 0.6 ms at 160 MHz, which shows in `lat_us` (7.67–7.73 ms). A table CRC is the option if that ever matters.
+- **RTC memory:** `hal_rtcmem` holds a 600-byte buffer plus the separate culprit struct (`hal_rtcmem_culprit_set` from the TWDT ISR hook, `_take` at boot), as decided.
+
+**Bench finding (T13): on this board, EN low loses RTC RAM.** A tap on RST, or any RTS pulse of 1–500 ms from the USB bridge, gives a FRESH log; the magic reads ≈ 0xEEFD4CFE ± a few bits. Flashing resets through EN as well, so the first boot after every flash is FRESH. The log does survive software resets, panics, task-watchdog resets and deep sleep, which are the cases §6 needs. TASKS.md T13 (a)/(b) and CQ2 were amended (user's decision A). Opening the serial port can also pulse EN on this board, which is why many T14–T17 captures start with POWERON.
