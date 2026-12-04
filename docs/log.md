@@ -612,3 +612,21 @@ Correction to T15: its "green 2.00 s by eye OK" was these flickers; T15's green 
 ### Control questions
 
 Deferred to the end of the project (learner's decision, 2026-11-29).
+
+## T17 10-minute soak: jitter, heap, latency table, alarm never sleeps (2026-12-04)
+
+### Results
+
+Full table with log lines: `docs/verification.md`.
+
+- Soak 1 (660 s): heap 372 916 flat (60/600/660 s), steady dt 991–1003 µs, latency active 7 663–8 385 µs (94), standby 7 656–7 693 µs (22).
+- Found: every standby→active resume gave one dt of 1051–1053 µs (once 4998 µs, 4 lost). Diagnostic log: +51 µs at 2–6 ms and +13 µs at 17–20 ms after the PLL switch, no short partner → the sensor, not the CPU. Fix (my choice a): 30 ms clock settle before data-ready → 993–1001 µs, lost 0 (5 resumes).
+- Found: boot `no_int=1` (latched INT before the ISR was armed). Fix (my choice a): one throw-away read after arming → first second 1002 samples, no_int 0.
+- Standby alarm (temperature): standby left at WARNING, 0 sleep lines through ALARM and ALARM_ACK.
+- Open: BMP280 `temp_err` 4 and 10 while touching the module (loose contact?). Vibration alarm too short to ACK by hand (not latched).
+- Prediction: "very low, pass": right for steady state, wrong after a resume.
+- Full 10-min soak not repeated on the final firmware (my decision).
+
+### Control questions
+
+Deferred to the end of the project (learner's decision, 2026-11-29).

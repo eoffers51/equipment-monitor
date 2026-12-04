@@ -28,6 +28,7 @@
 static const char *TAG = "sampler";
 
 #define US_PER_MS 1000
+#define US_PER_S 1000000
 #define CENTI_PER_DEGREE 100
 
 /* Filled by the boot function inside the task, then only read by the task. */
@@ -82,9 +83,25 @@ typedef struct {
     uint32_t temp_err;   /* failed BMP280 reads (bus error or no data yet) */
 } sampler_stats_t;
 
+/* T17: whole-run totals, never reset (only a reboot clears them). The per-second stats above are
+ * folded in once their second is over, so a value can't be missed even if the logger skipped a line
+ * (the report queue overwrites). Only the sampler task writes it; the logger gets a copy. */
+typedef struct {
+    int64_t dt_min_us; /* smallest sample interval since boot */
+    int64_t dt_max_us; /* largest sample interval since boot */
+    int64_t dt_max_at_s; /* uptime (s) of the second in which dt_max happened: what else was going on? */
+    uint32_t samples;
+    uint32_t lost;
+    uint32_t i2c_err;
+    uint32_t no_int;
+    uint32_t temp_err;
+    uint32_t resumes; /* standby -> active switches seen (T15 resume) */
+} sampler_run_t;
+
 /* One second of results, handed to the logging side. The full struct is copied into the queue. */
 typedef struct {
     sampler_stats_t st;
+    sampler_run_t run;
     uint32_t ovr;
     int32_t temp_centi;
     int16_t x;
@@ -103,6 +120,33 @@ static void stats_reset(sampler_stats_t *s)
     *s = (sampler_stats_t){
         .dt_min_us = INT64_MAX, /* any real dt is smaller, so the first one replaces it */
     };
+}
+
+static void run_reset(sampler_run_t *r)
+{
+    *r = (sampler_run_t){
+        .dt_min_us = INT64_MAX,
+        .dt_max_at_s = -1,
+    };
+}
+
+/* Adds one finished second (or the part of a second before a park) to the run totals. */
+static void run_fold(sampler_run_t *r, const sampler_stats_t *st, int64_t now_us)
+{
+    if (st->dt_count > 0U) {
+        if (st->dt_min_us < r->dt_min_us) {
+            r->dt_min_us = st->dt_min_us;
+        }
+        if (st->dt_max_us > r->dt_max_us) {
+            r->dt_max_us = st->dt_max_us;
+            r->dt_max_at_s = now_us / US_PER_S;
+        }
+    }
+    r->samples += st->samples;
+    r->lost += st->lost;
+    r->i2c_err += st->i2c_err;
+    r->no_int += st->no_int;
+    r->temp_err += st->temp_err;
 }
 
 /* Runs in the CALLER's task (app_main, core 0), never in the sampler: a log line blocks for ms. */
@@ -128,6 +172,14 @@ static void log_report(const sampler_report_t *r)
     const unsigned stack_free = (s_task != NULL) ? (unsigned)uxTaskGetStackHighWaterMark(s_task) : 0U;
     ESP_LOGI(TAG, "dt_avg=%" PRId64 ".%02" PRId64 " read_avg=%" PRId64 " stack_free=%u", dt_avg_c / 100, dt_avg_c % 100,
              read_avg, stack_free);
+    /* T17: the whole run in one line, so the last line of a soak is the result. */
+    const sampler_run_t *run = &r->run;
+    const bool run_have_dt = run->dt_max_at_s >= 0;
+    ESP_LOGI(TAG,
+             "run: samples=%" PRIu32 " lost=%" PRIu32 " i2c_err=%" PRIu32 " no_int=%" PRIu32 " temp_err=%" PRIu32
+             " dt_min=%" PRId64 " dt_max=%" PRId64 " dt_max_at_s=%" PRId64 " resumes=%" PRIu32,
+             run->samples, run->lost, run->i2c_err, run->no_int, run->temp_err, run_have_dt ? run->dt_min_us : -1,
+             run_have_dt ? run->dt_max_us : -1, run->dt_max_at_s, run->resumes);
 
     /* One sample per second for a sanity check: corrected for this chip's offsets (app_config.h). */
     const int32_t cx = (int32_t)x - APP_MPU_OFFSET_X;
@@ -165,7 +217,8 @@ static esp_err_t resume_sensors(void)
     hal_gpio_edge_done();
     esp_err_t err = hal_gpio_int_enable(true);
     if (err == ESP_OK) {
-        err = mpu6050_set_active(s_cfg.mpu);
+        /* T17: clock only. Data-ready comes after MPU6050_CLOCK_SETTLE_MS, in park_here(). */
+        err = mpu6050_set_active_clock(s_cfg.mpu);
     }
     if (err != ESP_OK) {
         count_i2c_fault();
@@ -187,7 +240,16 @@ static void park_here(void)
         (void)hal_wdt_feed();
     }
     s_resume_err = resume_sensors();
-    (void)xSemaphoreGive(s_ack); /* "resumed" */
+    (void)xSemaphoreGive(s_ack); /* "resumed": the control task goes on now, it does not wait for us */
+
+    /* T17 (user's decision a): let the MPU finish its clock change-over BEFORE data-ready is on, so the
+     * stretched intervals are never measured (bench: +51 us at 2-6 ms, +13 us at 17-20 ms). Waited HERE,
+     * after the ack, so the control task (LEDs, buttons) is not held up; 30 ms is far inside the 1 s
+     * watchdog. No sample is lost: none is expected before the first edge (prev_edge_us = -1). */
+    vTaskDelay(pdMS_TO_TICKS(MPU6050_CLOCK_SETTLE_MS));
+    if (mpu6050_data_ready_enable(s_cfg.mpu) != ESP_OK) {
+        count_i2c_fault(); /* INT stays quiet: no_int counts, no sample feeds the TWDT, it names "sampler" */
+    }
 }
 
 static void sampler_task(void *arg)
@@ -210,6 +272,17 @@ static void sampler_task(void *arg)
     ESP_LOGI(TAG, "core=%d prio=%u, edge ISR on GPIO%d", xPortGetCoreID(), (unsigned)uxTaskPriorityGet(NULL),
              PIN_MPU_INT);
 
+    /* T17 (user's decision a): the MPU has been sampling since configure, so its latched INT is
+     * already high and makes no edge until a read clears it. Clear it NOW, after the ISR is armed:
+     * the next sample then gives an edge within 1 ms, instead of the 100 ms timeout + recovery read
+     * that showed up as no_int=1 / ~900 samples in the first second. Data thrown away; no edge,
+     * no timestamp, not a sample. If an edge already came in, the loop just reads once more. */
+    int16_t discard = 0;
+    if (mpu6050_read_accel(s_cfg.mpu, &discard, &discard, &discard) != ESP_OK) {
+        count_i2c_fault(); /* the loop's timeout + recovery read still covers this case */
+    }
+    hal_gpio_edge_done();
+
     /* T14 (ADR-003): watched from here on, after the slow bring-up (MPU reset alone is 100 ms), so
      * only the 1 kHz loop has to keep the 1 s deadline. A failure is logged, not fatal: the device
      * still measures, it only loses its hang detection, and the boot log says so. */
@@ -222,6 +295,8 @@ static void sampler_task(void *arg)
     analysis_init(&s_analysis, APP_SAMPLE_RATE_HZ, APP_WINDOW_MS);
     sampler_stats_t st;
     stats_reset(&st);
+    sampler_run_t run;
+    run_reset(&run);
     uint32_t overruns_logged = 0U; /* the ISR's counter is cumulative; the line shows the step */
     uint32_t err_streak = 0U;      /* MPU read failures in a row */
     uint32_t sample_no = 0U;       /* counts good samples, picks every APP_SAMPLER_TEMP_EVERY-th */
@@ -236,7 +311,10 @@ static void sampler_task(void *arg)
     while (1) {
         /* T15: at a sample boundary, never in the middle of a read. */
         if (s_park_req) {
+            /* T17: keep the part of the second before the park, it is real 1 kHz data. */
+            run_fold(&run, &st, hal_time_now_us());
             park_here();
+            run.resumes++;
             /* Back at 1 kHz. The standby gap is not a run of lost samples, and the second the stats
              * were collecting is gone: start both fresh. The partial window is dropped too (the
              * gravity estimate stays). */
@@ -374,7 +452,9 @@ static void sampler_task(void *arg)
             /* Hand the second over instead of printing it here: ESP_LOGI blocks for milliseconds,
              * and during that time the latched INT makes no edge (T07 checkpoint 3: dt_max 4 ms).
              * xQueueOverwrite copies ~70 bytes and never waits, even if the logger is behind. */
-            const sampler_report_t report = {.st = st, .ovr = ovr, .temp_centi = temp_centi, .x = x, .y = y, .z = z};
+            run_fold(&run, &st, now_us);
+            const sampler_report_t report = {
+                .st = st, .run = run, .ovr = ovr, .temp_centi = temp_centi, .x = x, .y = y, .z = z};
             (void)xQueueOverwrite(s_report_q, &report);
             stats_reset(&st);
         }

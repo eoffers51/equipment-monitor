@@ -43,7 +43,7 @@ Companion to `TASK.md` (the spec). Section numbers like **§2** refer to that fi
 | T14 | Task watchdog, fault simulation, reset-cause flash code | Self-monitoring | §5, §7 | | ☑ 2026-11-29 (no hal_wdt_init / no name arg, CQs deferred) |
 | T15 | Standby: 10 Hz, sensor low-power modes, light sleep | Power | §8, §9 | | ☑ 2026-11-30 (100 ms window, blue off in standby, bmp280_set_mode, CQs deferred) |
 | T16 | Deep sleep after 60 s, button wake, sleep-cycle count | Power | §4, §6, §8 | | ☑ 2026-11-30 (WAKE arg = pin mask, LED pins out of sleep isolation, CQs deferred) |
-| T17 | 10-minute soak: jitter, heap, latency table, alarm never sleeps | Integration | §8, §9 | | ☐ |
+| T17 | 10-minute soak: jitter, heap, latency table, alarm never sleeps | Integration | §8, §9 | | ☑ 2026-12-04 (resume 30 ms clock settle, boot latch read, full soak not re-run on final fw, CQs deferred) |
 | T18 | Final review + documentation | Wrap-up | all | | ☐ |
 
 Estimated size: one session for T01–T06, T11, T13, T17, T18; two sessions for T07, T08, T09, T10, T12, T14, T15, T16.

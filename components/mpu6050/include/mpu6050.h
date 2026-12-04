@@ -97,6 +97,19 @@ esp_err_t mpu6050_set_cycle_mode(hal_i2c_dev_t dev, uint8_t lp_wake);
  *  error. The sampler must be ready for data-ready before this call. Task context only. */
 esp_err_t mpu6050_set_active(hal_i2c_dev_t dev);
 
+/** T17: after the PLL is selected the chip changes its clock source over a few ms, and the sample
+ *  intervals made meanwhile are stretched (bench 2026-12-04, 5/5 resumes: one dt of 1050-1051 us at
+ *  2-6 ms, one of 1012-1013 us at 17-20 ms, then clean). Wait this long between the two halves below. */
+#define MPU6050_CLOCK_SETTLE_MS 30U
+
+/** First half of mpu6050_set_active(): PWR_MGMT_2 = 0x00, PWR_MGMT_1 = 0x01 (X-gyro PLL), read back.
+ *  Data-ready stays off, so INT stays quiet while the clock settles. Task context only. */
+esp_err_t mpu6050_set_active_clock(hal_i2c_dev_t dev);
+
+/** Second half: INT_ENABLE = 0x01 (data-ready), read back. From here INT pulses at the sample rate;
+ *  the sampler must be ready for data-ready before this call. Task context only. */
+esp_err_t mpu6050_data_ready_enable(hal_i2c_dev_t dev);
+
 /** Deep sleep (T16, ADR-004): INT_ENABLE = 0x00, then PWR_MGMT_1 = 0x40 (SLEEP, internal clock), both
  *  read back. Returns ESP_OK; MPU6050_ERR_READBACK; otherwise the hal_i2c error. Task context only. */
 esp_err_t mpu6050_sleep(hal_i2c_dev_t dev);

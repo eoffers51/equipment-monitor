@@ -1,0 +1,668 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>T17 Soak Test</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* VOICE everyday learning, same look as T06-T16 (one series of pages)
+   IDEA a 10-minute bench run read like an analyzer capture: lanes, limits, worst values kept
+   PICTURE four working models: dt per sample + 600 stats lines, heap line, latency bar, state timeline
+   COLOUR series palette: blue accent, green ok, red alarm, amber hot, pale sleep blue
+   TYPE Space Grotesk titles, IBM Plex Sans text, IBM Plex Mono for log lines and numbers
+   LAYOUT one reading column (max 980px); ideas -> done when -> table -> 4 models -> predict -> your turn; stacks below 600px */
+:root {
+  --bg: #f3f5f8; --panel: #ffffff; --fg: #18202b; --muted: #5a6676; --line: #d5dbe4;
+  --accent: #1f4fa8; --accent-soft: #e3ebf8; --hot: #b45a00; --hot-soft: #fbeedd; --ok: #1d7a46; --ok-soft: #e1f2e8;
+  --bus: #6b3fa0; --bus-soft: #efe6f8; --alarm: #b3261e; --alarm-soft: #fbe4e2; --warn: #b38600; --sleep: #dfe5f0;
+  --display: "Space Grotesk", "Segoe UI", sans-serif; --body: "IBM Plex Sans", "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0f141b; --panel: #171e28; --fg: #e3e8ef; --muted: #96a2b3; --line: #2b3646;
+  --accent: #7ea6ef; --accent-soft: #1c2a43; --hot: #f0a04b; --hot-soft: #3a2a17; --ok: #5cc98a; --ok-soft: #173326;
+  --bus: #b892ec; --bus-soft: #2c2140; --alarm: #ff8a80; --alarm-soft: #3d1e1c; --warn: #e8c14a; --sleep: #1e2738; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #0f141b; --panel: #171e28; --fg: #e3e8ef; --muted: #96a2b3; --line: #2b3646;
+  --accent: #7ea6ef; --accent-soft: #1c2a43; --hot: #f0a04b; --hot-soft: #3a2a17; --ok: #5cc98a; --ok-soft: #173326;
+  --bus: #b892ec; --bus-soft: #2c2140; --alarm: #ff8a80; --alarm-soft: #3d1e1c; --warn: #e8c14a; --sleep: #1e2738; color-scheme: dark }
+:root[data-theme="light"] { color-scheme: light; }
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.55 var(--body); overflow-x: clip; }
+.wrap { max-width: 980px; margin: 0 auto; padding-block: 32px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 28px; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; }
+h1 { font-size: 2rem; line-height: 1.1; } h2 { font-size: 1.35rem; } h3 { font-size: 1.05rem; }
+p { margin: 0; max-width: 70ch; }
+ul, ol { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 6px; }
+.eyebrow { font: 600 .8rem var(--mono); color: var(--accent); }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 22px; display: flex; flex-direction: column; gap: 14px; }
+code, .mono { font-family: var(--mono); font-size: .92em; overflow-wrap: anywhere; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; font-variant-numeric: tabular-nums; width: 100%; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: .82rem; color: var(--muted); font-weight: 600; }
+td.num { font-family: var(--mono); text-align: right; white-space: nowrap; }
+.note { color: var(--muted); font-size: .9rem; }
+.tag { font: 600 .72rem var(--mono); border-radius: 4px; padding: 1px 6px; white-space: nowrap; }
+.tag.meas { background: var(--ok-soft); color: var(--ok); }
+.tag.model { background: var(--hot-soft); color: var(--hot); }
+.tag.spec { background: var(--bus-soft); color: var(--bus); }
+.concepts { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.concept { border: 1px solid var(--line); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 6px; }
+.concept b { font-family: var(--display); font-size: 1.02rem; }
+.done ul { padding-left: 1.6em; }
+.done li { list-style: none; position: relative; }
+.done li::before { content: ""; position: absolute; left: -1.5em; top: .3em; width: .9em; height: .9em; border: 2px solid var(--accent); border-radius: 3px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.btn { font: 500 .88rem var(--mono); border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 6px; padding: 8px 12px; min-height: 44px; cursor: pointer; }
+.btn:hover { border-color: var(--fg); }
+.btn.ev { border-color: var(--accent); color: var(--accent); }
+.btn.bad { border-color: var(--alarm); color: var(--alarm); }
+.btn[aria-pressed="true"] { background: var(--accent); color: var(--panel); border-color: var(--accent); }
+.btn.bad[aria-pressed="true"] { background: var(--alarm); border-color: var(--alarm); color: var(--panel); }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--hot); outline-offset: 2px; }
+label { font-size: .95rem; display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+select { font: .9rem var(--mono); border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 6px; padding: 6px 8px; min-height: 40px; }
+input[type="range"] { width: 100%; accent-color: var(--accent); min-height: 32px; }
+.ctl { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px 18px; align-items: end; }
+.ctl > div { display: flex; flex-direction: column; gap: 2px; }
+.ctl .lab { font-size: .9rem; display: flex; justify-content: space-between; gap: 8px; }
+.ctl .lab b { font-family: var(--mono); white-space: nowrap; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 3px; }
+.stat > span { font-size: .8rem; color: var(--muted); }
+.stat b { font: 600 1.05rem var(--mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.stat.keep { border-color: var(--accent); background: var(--accent-soft); }
+.stat.pass b { color: var(--ok); } .stat.fail b { color: var(--alarm); }
+.fig { position: relative; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.fig canvas, .fig > svg { display: block; width: 100%; }
+.c1 { height: 220px; } .c2 { height: 200px; } .hp { height: 280px; } .tl { height: 150px; }
+svg text { fill: var(--fg); font-family: var(--mono); font-size: 12px; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
+svg .mut { fill: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: .85rem; color: var(--muted); }
+.sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 5px; }
+.logbox { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: .8rem/1.6 var(--mono); height: 9em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.logbox.tall { height: 14em; }
+.logbox .sl { color: var(--accent); font-weight: 600; } .logbox .st { color: var(--fg); font-weight: 600; } .logbox .al { color: var(--alarm); font-weight: 600; }
+.logbox .s { color: var(--muted); } .logbox .b { color: var(--ok); }
+/* latency bar */
+.lat { display: flex; flex-direction: column; gap: 10px; }
+.lrow { display: grid; grid-template-columns: 7.5em minmax(0, 1fr) 6.5em; gap: 10px; align-items: center; font-size: .88rem; }
+.lrow .v { font-family: var(--mono); text-align: right; white-space: nowrap; }
+.track { position: relative; height: 30px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); overflow: hidden; display: flex; }
+.track > i { height: 100%; flex: none; min-width: 2px; border-right: 1px solid var(--panel); }
+.track > b { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--alarm); }
+.p-tick { background: repeating-linear-gradient(45deg, var(--line) 0 4px, transparent 4px 8px); }
+.p-deb { background: var(--accent); } .p-fsm { background: var(--ok); } .p-crc { background: var(--bus); } .p-dump { background: var(--hot); } .p-sb { background: var(--muted); }
+.axis { display: flex; justify-content: space-between; font: .75rem var(--mono); color: var(--muted); }
+/* state chip */
+.chip { font: 700 .9rem var(--mono); padding: 4px 10px; border-radius: 6px; border: 2px solid var(--line); }
+.chip.STANDBY { background: var(--sleep); border-color: var(--accent); }
+.chip.NORMAL { background: var(--ok-soft); border-color: var(--ok); }
+.chip.ALARM { background: var(--alarm); color: var(--panel); border-color: var(--alarm); }
+.chip.ALARM_ACK { background: var(--alarm-soft); border-color: var(--alarm); color: var(--alarm); }
+.predict { border: 2px solid var(--hot); background: var(--hot-soft); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+.choice { display: flex; flex-wrap: wrap; gap: 8px; }
+.choice label { border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; background: var(--panel); cursor: pointer; font-family: var(--mono); font-size: .9rem; min-height: 40px; }
+.choice input { accent-color: var(--accent); }
+.turn { border: 2px dashed var(--accent); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+@media (max-width: 600px) {
+  section { padding: 16px; } h1 { font-size: 1.7rem; } table { font-size: 13px; } th, td { padding: 6px 4px; }
+  .stack thead { display: none; } .stack tr { display: grid; padding-block: 10px; border-bottom: 1px solid var(--line); }
+  .stack td { display: flex; justify-content: space-between; gap: 12px; border: 0; padding: 3px 0; text-align: right; }
+  .stack td::before { content: attr(data-l); color: var(--muted); text-align: left; }
+  .lrow { grid-template-columns: minmax(0, 1fr) 6em; } .lrow .track { grid-column: 1 / -1; grid-row: 2; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="eyebrow">Equipment Health Monitor · Phase 8 · T17 · §8 §9 §1</span>
+  <h1>Ten minutes, worst case: the soak test</h1>
+  <p>T17 runs the whole device for 10 minutes, in normal use: alarms, acks, MODE toggles, dumps, standby. At the end one table proves every number of §9 and the sleep rule of §8. The main trick: keep the <b>worst</b> value of the whole run. The last value is not enough.</p>
+</header>
+
+<section>
+  <h2>Three new ideas</h2>
+  <div class="concepts">
+    <div class="concept"><b>Soak test</b><span>A long run under normal use. Slow or rare problems (a small leak, one late sample) show up only after many minutes.</span></div>
+    <div class="concept"><b>Running min / max</b><span>Two numbers that are never reset during the run. Each new value can only push them further out. Your stats line today resets <code>dt_min</code> / <code>dt_max</code> after every line (<code>stats_reset()</code> in <code>sampler_task.c</code>).</span></div>
+    <div class="concept"><b>Heap low-water mark</b><span><code>free_heap</code> is the free heap right now. <code>min_free_heap</code> is the lowest free heap since boot. It can go down, never up.</span></div>
+  </div>
+</section>
+
+<section class="done">
+  <h2>Done when</h2>
+  <ul>
+    <li><code>free_heap</code> at 600 s <b>equals</b> <code>free_heap</code> at 60 s (byte for byte), and <code>min_free_heap</code> does not change after 60 s.</li>
+    <li>10-minute <code>dt_min ≥ 950</code>, <code>dt_max ≤ 1050</code> µs; <code>lost = 0</code>, <code>i2c_err = 0</code>, <code>no_int = 0</code>, queue drops = 0, no watchdog trigger.</li>
+    <li>Latency table: active max ≤ 20 000 µs over 20 presses; standby max ≤ 50 000 µs over 20 presses.</li>
+    <li>Alarm in standby: zero <code>sleep:</code> lines between <code>-&gt; ALARM</code> and the return to <code>STANDBY</code>.</li>
+    <li><code>docs/verification.md</code> complete, with a pass in every row.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>The table you will fill</h2>
+  <p>One row per requirement in <code>docs/verification.md</code>. The limits come from the spec and TASKS.md. The other three columns come from your 10-minute log.</p>
+  <div class="scroll">
+    <table class="stack">
+      <thead><tr><th>Requirement</th><th>Spec</th><th>Limit</th><th>Measured</th><th>Pass</th><th>Log line</th></tr></thead>
+      <tbody id="vtab"></tbody>
+    </table>
+  </div>
+</section>
+
+<section>
+  <h2>1. One late sample in 600 lines</h2>
+  <p>The sampler measures <code>dt</code> from one ISR timestamp to the next (<code>sampler_task.c</code>). Once per second it prints <code>dt_min</code> and <code>dt_max</code> for that second only, then starts again. A 10-minute run gives 600 lines. A late sample is in one of them. Run the model and watch which tile still knows about it at the end.</p>
+  <div class="ctl">
+    <div><span class="lab">Late samples in the 10 min <b id="v-lates"></b></span><input type="range" id="i-lates" min="0" max="20" step="1" value="3"></div>
+    <div><span class="lab">Late by <b id="v-late"></b></span><input type="range" id="i-late" min="0" max="100" step="1" value="51"></div>
+    <div><label for="i-kind">What is late</label><select id="i-kind"><option value="cpu">the CPU: ISR timestamp late</option><option value="sensor">the sensor: sample made late</option></select></div>
+    <div><label for="i-speed">Speed</label><select id="i-speed"><option value="1">1 s = 1 s</option><option value="10" selected>× 10</option><option value="60">× 60 (10 min in 10 s)</option></select></div>
+  </div>
+  <div class="row">
+    <button class="btn ev" id="b-run" aria-pressed="false">Run</button>
+    <button class="btn bad" id="b-inject">Late sample now</button>
+    <button class="btn" id="b-restart">Restart the 10 min</button>
+  </div>
+  <div class="fig"><canvas class="c1" id="cv1" aria-label="dt of every sample in the current second"></canvas></div>
+  <div class="legend"><span><i class="sw" style="background:var(--accent)"></i>dt of each sample in the second being collected</span><span><i class="sw" style="background:var(--alarm)"></i>limits 950 / 1050 µs</span></div>
+  <div class="fig"><canvas class="c2" id="cv2" aria-label="dt_min to dt_max of every stats line, and the running min and max"></canvas></div>
+  <div class="legend"><span><i class="sw" style="background:var(--muted)"></i>one stats line: dt_min … dt_max of that second</span><span><i class="sw" style="background:var(--hot)"></i>running min / max of the whole run</span></div>
+  <div class="stats">
+    <div class="stat"><span>This second (resets)</span><b id="s-cur">–</b></div>
+    <div class="stat"><span>Last line printed</span><b id="s-last">–</b></div>
+    <div class="stat keep"><span>Whole run, running</span><b id="s-run">–</b></div>
+    <div class="stat" id="s-verd"><span>Lines so far · whole run 950…1050?</span><b id="s-n">–</b></div>
+  </div>
+  <div class="logbox" id="log1" aria-live="off"></div>
+  <p class="note"><span class="tag meas">measured T07</span> sample period 998.64 µs (dt_avg), dt 994 … 1001 µs in 60 s, samples 1001 … 1002 per line.
+    <span class="tag meas">measured T15</span> dt_max 1049–1050 µs in the first second after each standby → active resume, else ≤ 1001 (cause not checked yet).
+    <span class="tag model">model</span> the jitter (0–3 µs on each timestamp), where the late samples fall, and the size of the delay.</p>
+</section>
+
+<section>
+  <h2>2. A leak in the heap line</h2>
+  <p>Every 10 s your firmware prints <code>status: uptime_s=… free_heap=… min_free_heap=…</code> (<code>APP_STATUS_LOG_PERIOD_MS</code> = 10000; TASKS.md step 1 says every 30 s, the menu has both). After boot your design calls no <code>malloc</code>. Change that below and look at the two numbers.</p>
+  <div class="ctl">
+    <div><label for="h-mode">On every alarm the code does</label><select id="h-mode"><option value="none">nothing (your design)</option><option value="leak">malloc, never free</option><option value="temp">malloc, free soon after</option></select></div>
+    <div><span class="lab">Bytes per alarm <b id="v-bytes"></b></span><input type="range" id="h-bytes" min="4" max="128" step="4" value="16"></div>
+    <div><span class="lab">Alarms per minute <b id="v-apm"></b></span><input type="range" id="h-apm" min="0" max="6" step="0.5" value="2"></div>
+    <div><label for="h-per">Status line every</label><select id="h-per"><option value="10">10 s (firmware now)</option><option value="30">30 s (TASKS.md)</option></select></div>
+  </div>
+  <div class="fig"><svg class="hp" id="hp" role="img" aria-label="free_heap and min_free_heap over 600 s"></svg></div>
+  <div class="legend"><span><i class="sw" style="background:var(--accent)"></i>free_heap in the status lines</span><span><i class="sw" style="background:var(--hot)"></i>min_free_heap in the status lines</span><span><i class="sw" style="background:var(--alarm)"></i>alarm</span></div>
+  <div class="stats">
+    <div class="stat"><span>free_heap at 60 s</span><b id="h60">–</b></div>
+    <div class="stat"><span>free_heap at 600 s</span><b id="h600">–</b></div>
+    <div class="stat"><span>min_free_heap 60 s → 600 s</span><b id="hmin">–</b></div>
+    <div class="stat" id="hv"><span>Verified-result rule</span><b id="hverd">–</b></div>
+  </div>
+  <p class="note"><span class="tag meas">measured T14</span> free_heap 380 924, flat over the 10-minute watchdog soak (T08: 380 044 flat). Your firmware has changed since, so today's number can differ. <span class="tag model">model</span> alarm times and the leak; in the model min_free_heap starts equal to free_heap.</p>
+</section>
+
+<section>
+  <h2>3. Where the 7.7 ms go</h2>
+  <p><code>lat_us</code> runs from the tick that first saw the press to the moment the LED pins are written (<code>t_led_us − t_edge_us</code> in <code>control_task.c</code>). The limit is 20 ms in active mode and 50 ms in standby.</p>
+  <div class="ctl">
+    <div><span class="lab">Debounce samples <b id="v-deb"></b></span><input type="range" id="l-deb" min="2" max="20" step="1" value="8"></div>
+    <div><label><input type="checkbox" id="l-dump"> the press lands during a black-box dump pass</label></div>
+  </div>
+  <div class="lat">
+    <div class="lrow"><span>Active</span><div class="track" id="tr-a"></div><span class="v" id="lv-a"></span></div>
+    <div class="axis" style="margin-left:8.1em;margin-right:7.1em"><span>0</span><span>5</span><span>10</span><span>15</span><span>20 ms limit</span></div>
+    <div class="lrow"><span>Standby</span><div class="track" id="tr-s"></div><span class="v" id="lv-s"></span></div>
+    <div class="axis" style="margin-left:8.1em;margin-right:7.1em"><span>0</span><span>12.5</span><span>25</span><span>37.5</span><span>50 ms limit</span></div>
+  </div>
+  <div class="scroll">
+    <table class="stack">
+      <thead><tr><th>Part</th><th>Time</th><th>Where the number comes from</th></tr></thead>
+      <tbody id="ltab"></tbody>
+    </table>
+  </div>
+  <p class="note">The standby bar shows only your measured total (T15: max 7 720 µs over 20 ACK presses). Its parts were not measured one by one.</p>
+</section>
+
+<section>
+  <h2>4. Alarm never sleeps</h2>
+  <p>In standby the control task prints one line per second that ends with <code>| sleep: TIMER=… GPIO=…</code>. Step 3 proves §8: no such line between <code>-&gt;ALARM</code> and the return to <code>STANDBY</code>. Play the bench run with the buttons. Then switch the bug on and play it again.</p>
+  <div class="row">
+    <span class="chip STANDBY" id="chip">STANDBY</span>
+    <button class="btn ev" id="a-shake" aria-pressed="false">Shake</button>
+    <button class="btn ev" id="a-ack">ACK</button>
+    <button class="btn ev" id="a-mode">MODE</button>
+    <button class="btn" id="a-reset">Reset to standby</button>
+    <button class="btn bad" id="a-bug" aria-pressed="false">Bug: STANDBY → ALARM cell without SET_RATE_ACTIVE</button>
+  </div>
+  <div class="fig"><svg class="tl" id="tl" role="img" aria-label="state and CPU sleep over the last 30 seconds"></svg></div>
+  <div class="legend"><span><i class="sw" style="background:var(--sleep);border:1px solid var(--accent)"></i>light sleep, 100 ms cycles</span><span><i class="sw" style="background:var(--fg)"></i>awake, 1 kHz sampling</span><span><i class="sw" style="background:var(--accent)"></i><code>sleep:</code> line</span><span><i class="sw" style="background:var(--muted)"></i><code>sampler:</code> line</span></div>
+  <div class="stats">
+    <div class="stat"><span>sleep: lines since -&gt;ALARM</span><b id="a-cnt">–</b></div>
+    <div class="stat" id="a-res"><span>Last ALARM … STANDBY window</span><b id="a-resb">none yet</b></div>
+  </div>
+  <div class="logbox tall" id="log4" aria-live="off"></div>
+  <div class="predict">
+    <b>Predict, then reveal</b>
+    <p>The bug is on. In standby you shake the board, press ACK, stop shaking, then press MODE. How many <code>sleep:</code> lines come between <code>-&gt;ALARM</code> and <code>-&gt;STANDBY</code>?</p>
+    <div class="choice" role="radiogroup" aria-label="your prediction">
+      <label><input type="radio" name="pr" value="0"> none</label>
+      <label><input type="radio" name="pr" value="1"> about one per second</label>
+      <label><input type="radio" name="pr" value="10"> about ten per second</label>
+    </div>
+    <div class="row"><button class="btn ev" id="a-reveal" disabled>Reveal: play it with the bug on</button><span class="note" id="a-revtxt">Pick an answer first.</span></div>
+  </div>
+  <p class="note"><span class="tag model">model</span> pretend time runs at the real speed; a level change comes 0.3 s after the shake starts or stops. Log lines are shortened (…). <span class="tag meas">measured</span> numbers inside them: 577 mg (T15 shake), resume 2 130 µs (T15: 2.13–2.28 ms), lat_us from your range 7 647–7 729 (T13–T14), samples / dt from T07.</p>
+</section>
+
+<section class="predict">
+  <h2>Predict first (bench)</h2>
+  <p>Your soak has 10 MODE toggles, so the sampler resumes from standby 5 times or more. Your T15 log showed dt_max 1049–1050 µs right after a resume. What whole-run <code>dt_min</code> and <code>dt_max</code> do you expect from the 10-minute run: inside 950 … 1050 µs or not? Write down your two numbers before you start the capture.</p>
+</section>
+
+<section class="turn">
+  <h2>Your turn (control questions, for the end of the project)</h2>
+  <ul>
+    <li>CQ1: In section 2, choose "malloc, never free" with 16 bytes. Which of the two numbers moves, and when? Now try "malloc, free soon after". What does each number do this time? Then open your own 10-minute log: which line carries these numbers, and what would you expect to read in it if every alarm lost 16 bytes?</li>
+    <li>CQ2: Find the line with the largest <code>dt_max</code> in your log. What other lines have the same time stamp (that second)? In section 1, try both choices of "What is late" and look at <code>dt_min</code> in the same line. Which one looks like your log? The sampler and its ISR run on core 1 (T07).</li>
+    <li>CQ3: Take one row of your table. Which design decision made that number what it is? The parts of the bar in section 3 and the FSM cell in section 4 can help. Then look through <code>docs/adr/</code>.</li>
+  </ul>
+</section>
+
+</div>
+
+<script>
+{
+  "use strict";
+  const $ = id => document.getElementById(id);
+
+  /*MODEL-START*/
+  const P_US = 998.64;  /* T07 dt_avg: this MPU's own sample period */
+  const JIT_US = 3;     /* model: 0..3 us on each ISR timestamp */
+  const RUN_S = 600;
+  function rng(seed) { let s = (seed >>> 0) % 2147483647 || 1; return () => (s = (s * 16807) % 2147483647) / 2147483647; }
+
+  /* ---- section 1: per-second window vs running min/max ---- */
+  function winNew() { return { n: 0, min: Infinity, max: -Infinity, pts: [] }; }
+  function dtRun(o) {
+    const r = rng(o.seed), lateAt = new Map();
+    for (let k = 0; k < o.lates; k++) lateAt.set(1 + Math.floor(r() * (RUN_S - 1)), 50 + Math.floor(r() * 900));
+    return { o, r, lateAt, i: 1, shift: 0, prevTs: -1, nextLog: 1e6, cur: winNew(), lastPts: [], lines: [], runMin: Infinity, runMax: -Infinity, inject: false, done: false, simUs: 0 };
+  }
+  function dtSample(d) {
+    const sec = d.nextLog / 1e6 - 1;
+    let cpu = 0, late = false;
+    if (d.inject || d.lateAt.get(sec) === d.cur.n) {
+      d.inject = false; late = true;
+      if (d.o.kind === "cpu") cpu = d.o.lateUs; else d.shift += d.o.lateUs;
+    }
+    const ts = Math.floor(d.i * P_US + d.shift + d.r() * JIT_US + cpu);
+    d.i++;
+    if (d.prevTs >= 0) {
+      const dt = ts - d.prevTs, w = d.cur;
+      if (dt < w.min) w.min = dt;
+      if (dt > w.max) w.max = dt;
+      if (dt < d.runMin) d.runMin = dt;
+      if (dt > d.runMax) d.runMax = dt;
+      w.pts.push({ dt, late });
+    }
+    d.prevTs = ts; d.cur.n++;
+    if (ts >= d.nextLog) { /* like the firmware: the sample is counted, then the line is printed and the window reset */
+      d.lines.push({ s: d.lines.length + 1, n: d.cur.n, min: d.cur.min, max: d.cur.max });
+      d.lastPts = d.cur.pts; d.cur = winNew(); d.nextLog += 1e6;
+      if (d.lines.length >= RUN_S) d.done = true;
+    }
+  }
+  function dtAdvance(d, untilUs) {
+    while (!d.done && d.i * P_US + d.shift <= untilUs) dtSample(d);
+    d.simUs = Math.min(untilUs, RUN_S * 1e6);
+  }
+
+  /* ---- section 2: heap line ---- */
+  function heapRun(o) {
+    const r = rng(o.seed), n = Math.round(o.apm * RUN_S / 60), alarms = [];
+    for (let k = 0; k < n; k++) alarms.push((k + 0.15 + 0.7 * r()) * RUN_S / n);
+    const cnt = t => alarms.filter(a => a <= t).length;
+    const freeAt = t => o.base - (o.mode === "leak" ? o.bytes * cnt(t) : 0);
+    const minAt = t => o.mode === "leak" ? freeAt(t) : (o.mode === "temp" && cnt(t) > 0 ? o.base - o.bytes : o.base);
+    const samples = [];
+    for (let t = o.period; t <= RUN_S; t += o.period) samples.push({ t, free: freeAt(t), min: minAt(t) });
+    return { alarms, samples, freeAt, minAt };
+  }
+
+  /* ---- section 3: latency parts (us) ---- */
+  const LAT_FSM = 47, LAT_CRC = 620, LAT_DUMP = 6960;
+  function latParts(deb, dump) {
+    return [
+      { k: "tick", us: 1000, out: true },
+      { k: "deb", us: (deb - 1) * 1000 },
+      { k: "fsm", us: LAT_FSM },
+      { k: "crc", us: LAT_CRC },
+      { k: "dump", us: dump ? LAT_DUMP : 0 }
+    ];
+  }
+
+  /* ---- section 4: device states and the sleep lines ---- */
+  const BOOT_MS = 30000; /* pretend uptime when the model starts */
+  function devNew(bug) {
+    const d = { t: 0, st: "STANDBY", sb: true, lvl: "N", shake: false, bug, q: [], log: [], segs: [], win: null, result: null, nextSec: 1000, gpio: 0, k: 0, modeWait: null };
+    d.segs.push({ t0: 0, st: d.st, sb: d.sb });
+    return d;
+  }
+  function T(d) { return BOOT_MS + Math.round(d.t); }
+  function say(d, cls, txt) { d.log.push({ t: d.t, cls, txt: "I (" + T(d) + ") " + txt }); if (cls === "sl" && d.win) d.win.n++; }
+  function seg(d) { const l = d.segs[d.segs.length - 1]; if (l.st !== d.st || l.sb !== d.sb) d.segs.push({ t0: d.t, st: d.st, sb: d.sb }); }
+  function at(d, dt, fn) { d.q.push({ t: d.t + dt, fn }); }
+  function rateActive(d) {
+    if (!d.sb) return;
+    d.sb = false;
+    say(d, "s", "control: standby: left, sampler resumed ok in 2130 us");
+    say(d, "s", "sampler: resumed: 1 kHz, err=ESP_OK");
+  }
+  function rateStandby(d) {
+    if (d.sb) return;
+    d.sb = true;
+    say(d, "s", "mpu6050: pwr_mgmt_1=0x28 pwr_mgmt_2=0x87 int_enable=0x00");
+    say(d, "s", "bmp280: mode=forced ctrl_meas=0x25 err=ESP_OK");
+  }
+  function go(d, to, ev, acts) {
+    const from = d.st;
+    acts.forEach(a => a === "ACTIVE" ? rateActive(d) : rateStandby(d));
+    d.st = to; seg(d);
+    say(d, to === "ALARM" ? "al" : "st", "control: state " + from + "->" + to + " ev=" + ev + " t=" + T(d));
+    if (to === "ALARM" && !d.win) d.win = { n: 0, t0: d.t };
+    if (to === "STANDBY" && d.win) { d.result = { n: d.win.n, s: (d.t - d.win.t0) / 1000 }; d.win = null; }
+  }
+  function levelTo(d, to) {
+    if (to === d.lvl) return;
+    const nm = { N: "NORMAL", A: "ALARM" };
+    say(d, "s", "control: level vib " + nm[d.lvl] + "->" + nm[to] + " t=" + T(d) + " value=" + (to === "A" ? 577 : 5) + " mg");
+    d.lvl = to;
+    const ev = "LEVEL_CHANGED(" + nm[to] + ")";
+    if (to === "A") {
+      if (d.st === "STANDBY") go(d, "ALARM", ev, d.bug ? [] : ["ACTIVE"]);
+      else if (d.st === "NORMAL") go(d, "ALARM", ev, []);
+    } else if (d.st === "ALARM" || d.st === "ALARM_ACK") go(d, "NORMAL", ev, []);
+  }
+  function lat(d) { d.k = (d.k * 37 + 11) % 83; return 7647 + d.k; }
+  function shake(d, on) { d.shake = on; at(d, 300, () => levelTo(d, d.shake ? "A" : "N")); }
+  function ack(d) {
+    if (d.sb) d.gpio++;
+    const before = d.st;
+    if (d.st === "ALARM") go(d, "ALARM_ACK", "ACK_PRESS", []);
+    say(d, "b", "control: btn ACK_PRESS t=" + T(d) + " state=" + before + "->" + d.st + " lat_us=" + lat(d));
+  }
+  function mode(d) {
+    if (d.sb) d.gpio++;
+    if (d.modeWait) { d.modeWait.dbl = true; say(d, "b", "control: btn MODE_PRESS t=" + T(d) + " state=" + d.st + "->" + d.st + " lat_us=" + lat(d)); return; }
+    say(d, "b", "control: btn MODE_PRESS t=" + T(d) + " state=" + d.st + "->" + d.st + " lat_us=" + lat(d));
+    const w = d.modeWait = { dbl: false };
+    at(d, 300, () => {
+      d.modeWait = null;
+      if (w.dbl) { say(d, "b", "control: btn MODE_DOUBLE t=" + T(d)); return; }
+      say(d, "b", "control: btn MODE_SHORT t=" + T(d));
+      if (d.st === "NORMAL") go(d, "STANDBY", "MODE_SHORT", ["STANDBY"]);
+      else if (d.st === "STANDBY") go(d, "NORMAL", "MODE_SHORT", ["ACTIVE"]);
+      /* WARNING, ALARM, ALARM_ACK: ignored (docs/fsm.md) */
+    });
+  }
+  function devTick(d) {
+    if (d.sb) {
+      say(d, "sl", "control: standby: cycles/s=10 i2c_err=0 … | sleep: TIMER=10 GPIO=" + d.gpio + " …");
+      d.gpio = 0;
+    } else {
+      const s = Math.floor(d.t / 1000);
+      say(d, "s", "sampler: samples=" + (s % 3 ? 1001 : 1002) + " lost=0 ovr=0 i2c_err=0 no_int=0 dt_min=" + (994 + s % 3) + " dt_max=" + (1000 + s % 2) + " …");
+    }
+  }
+  function devStep(d, until) {
+    for (;;) {
+      let qi = -1;
+      d.q.forEach((e, i) => { if (qi < 0 || e.t < d.q[qi].t) qi = i; });
+      const tq = qi >= 0 ? d.q[qi].t : Infinity;
+      const tn = Math.min(tq, d.nextSec);
+      if (tn > until) break;
+      d.t = tn;
+      if (tq <= d.nextSec) { const e = d.q.splice(qi, 1)[0]; e.fn(); }
+      else { devTick(d); d.nextSec += 1000; }
+    }
+    d.t = until;
+  }
+  /*MODEL-END*/
+
+  /* ---------- helpers ---------- */
+  const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const fmt = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+  function sizeCanvas(cv) {
+    const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    const w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { g, W: r.width, H: r.height };
+  }
+  function fillLog(box, items, n) {
+    box.textContent = "";
+    items.slice(-n).forEach(it => { const el = document.createElement("div"); el.className = it.cls || ""; el.textContent = it.txt; box.appendChild(el); });
+    box.scrollTop = box.scrollHeight;
+  }
+
+  /* ---------- verification table skeleton ---------- */
+  const VROWS = [
+    ["Sample interval, whole run", "§9", "950 ≤ dt ≤ 1050 µs"],
+    ["No lost samples", "§1", "lost = i2c_err = no_int = 0, queue drops = 0"],
+    ["No hang", "§7", "no watchdog trigger"],
+    ["Free memory", "§9", "free_heap 600 s = 60 s; min_free_heap unchanged after 60 s"],
+    ["Button → LED, active", "§9", "max ≤ 20 000 µs, 20 presses"],
+    ["Button → LED, standby", "§9", "max ≤ 50 000 µs, 20 presses"],
+    ["No sleep in alarm", "§8", "0 sleep: lines between ->ALARM and STANDBY"]
+  ];
+  $("vtab").innerHTML = VROWS.map(r => "<tr><td data-l=\"Requirement\">" + r[0] + "</td><td data-l=\"Spec\">" + r[1] + "</td><td data-l=\"Limit\">" + r[2].replace(/</g, "&lt;").replace(/>/g, "&gt;") + "</td><td data-l=\"Measured\" class=\"note\">…</td><td data-l=\"Pass\" class=\"note\">…</td><td data-l=\"Log line\" class=\"note\">…</td></tr>").join("");
+
+  /* ---------- section 1 ---------- */
+  let d1, run1 = false, seed1 = 7;
+  const opt1 = () => ({ seed: seed1, lates: +$("i-lates").value, lateUs: +$("i-late").value, kind: $("i-kind").value });
+  function reset1() {
+    d1 = dtRun(opt1());
+    dtAdvance(d1, 5e6 + 400000); /* pre-run: 5 lines and part of the 6th second */
+    draw1();
+  }
+  const Y0 = 880, Y1 = 1120;
+  function yOf(v, H, top, bot) { return top + (Y1 - Math.max(Y0, Math.min(Y1, v))) / (Y1 - Y0) * (H - top - bot); }
+  function axes(g, W, H, L, top, bot) {
+    g.font = "12px " + css("--mono").split(",")[0];
+    [950, 1000, 1050].forEach(v => {
+      const y = yOf(v, H, top, bot);
+      g.strokeStyle = v === 1000 ? css("--line") : css("--alarm"); g.setLineDash(v === 1000 ? [] : [5, 4]); g.lineWidth = 1;
+      g.beginPath(); g.moveTo(L, y); g.lineTo(W - 6, y); g.stroke(); g.setLineDash([]);
+      g.fillStyle = css("--muted"); g.fillText(String(v), 4, y + 4);
+    });
+  }
+  function draw1() {
+    { /* current second */
+      const { g, W, H } = sizeCanvas($("cv1")); const L = 46, top = 22, bot = 10;
+      g.clearRect(0, 0, W, H); axes(g, W, H, L, top, bot);
+      const fresh = d1.cur.pts.length > 20 || d1.lines.length === 0;
+      const pts = fresh ? d1.cur.pts : d1.lastPts;
+      const sec = fresh ? d1.lines.length + 1 : d1.lines.length;
+      g.fillStyle = css("--muted"); g.fillText("second " + sec + ": dt of each sample (µs)", L, 14);
+      pts.forEach((p, i) => {
+        const x = L + (i / 1002) * (W - L - 8), y = yOf(p.dt, H, top, bot);
+        g.fillStyle = p.late || p.dt > 1010 || p.dt < 990 ? css("--hot") : css("--accent");
+        const s = p.late || p.dt > 1010 || p.dt < 990 ? 5 : 2;
+        g.fillRect(x - s / 2, y - s / 2, s, s);
+      });
+    }
+    { /* all lines */
+      const { g, W, H } = sizeCanvas($("cv2")); const L = 46, top = 22, bot = 22;
+      g.clearRect(0, 0, W, H); axes(g, W, H, L, top, bot);
+      g.fillStyle = css("--muted"); g.fillText("stats lines 1 … 600 (seconds)", L, 14);
+      const xOf = s => L + (s - 0.5) / RUN_S * (W - L - 8);
+      [0, 100, 200, 300, 400, 500, 600].forEach(s => { if (W < 520 && s % 200) return; g.fillText(String(s), xOf(s) - 8, H - 6); });
+      const bw = Math.max(1, (W - L - 8) / RUN_S);
+      let rmin = Infinity, rmax = -Infinity; const pmin = [], pmax = [];
+      d1.lines.forEach(l => {
+        const bad = l.max > 1050 || l.min < 950;
+        g.fillStyle = bad ? css("--alarm") : css("--muted");
+        const y1 = yOf(l.max, H, top, bot), y2 = yOf(l.min, H, top, bot);
+        g.fillRect(xOf(l.s) - bw / 2, y1, bw, Math.max(1, y2 - y1));
+        rmin = Math.min(rmin, l.min); rmax = Math.max(rmax, l.max);
+        pmin.push([xOf(l.s), yOf(rmin, H, top, bot)]); pmax.push([xOf(l.s), yOf(rmax, H, top, bot)]);
+      });
+      g.strokeStyle = css("--hot"); g.lineWidth = 2;
+      [pmin, pmax].forEach(p => { if (!p.length) return; g.beginPath(); p.forEach((q, i) => { if (i) g.lineTo(q[0], p[i - 1][1]); i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); }); g.stroke(); });
+    }
+    const c = d1.cur, ln = d1.lines[d1.lines.length - 1];
+    $("s-cur").textContent = c.pts.length ? c.min + " … " + c.max : "–";
+    $("s-last").textContent = ln ? "#" + ln.s + ": " + ln.min + " … " + ln.max : "–";
+    $("s-run").textContent = isFinite(d1.runMin) ? d1.runMin + " … " + d1.runMax : "–";
+    const ok = d1.runMin >= 950 && d1.runMax <= 1050;
+    $("s-n").textContent = d1.lines.length + " / 600 · " + (ok ? "yes" : "no");
+    $("s-verd").className = "stat " + (ok ? "pass" : "fail");
+    fillLog($("log1"), d1.lines.slice(-30).map(l => ({ cls: l.max > 1050 || l.min < 950 ? "al" : "", txt: "I (" + (l.s * 1000) + ") sampler: samples=" + l.n + " lost=0 ovr=0 i2c_err=0 no_int=0 dt_min=" + l.min + " dt_max=" + l.max + " …" })), 30);
+    $("b-run").textContent = d1.done ? "Done: 600 lines" : run1 ? "Pause" : "Run";
+    $("b-run").setAttribute("aria-pressed", String(run1));
+  }
+  function lab1() { $("v-lates").textContent = $("i-lates").value; $("v-late").textContent = $("i-late").value + " µs"; }
+  ["i-lates", "i-late", "i-kind"].forEach(id => $(id).addEventListener("input", () => { lab1(); run1 = false; reset1(); }));
+  $("b-run").onclick = () => { if (d1.done) return; run1 = !run1; draw1(); };
+  $("b-inject").onclick = () => { d1.inject = true; if (!run1) { dtAdvance(d1, d1.simUs + 3000); draw1(); } };
+  $("b-restart").onclick = () => { seed1 = (seed1 * 31 + 5) % 9973; run1 = false; reset1(); };
+  lab1();
+
+  /* ---------- section 2 ---------- */
+  const BASE = 380924;
+  function draw2() {
+    const o = { seed: 11, base: BASE, mode: $("h-mode").value, bytes: +$("h-bytes").value, apm: +$("h-apm").value, period: +$("h-per").value };
+    $("v-bytes").textContent = o.bytes + " B"; $("v-apm").textContent = o.apm;
+    const h = heapRun(o), s = $("hp"), W = s.clientWidth || 600, H = s.clientHeight || 280;
+    const L = W < 520 ? 58 : 70, R = 12, top = 16, bot = 34;
+    const drop = Math.max(64, o.mode === "none" ? 0 : o.bytes * Math.max(1, h.alarms.length));
+    const yMax = BASE + Math.ceil(drop * 0.12), yMin = BASE - Math.ceil(drop * 1.12);
+    const x = t => L + t / RUN_S * (W - L - R), y = v => top + (yMax - v) / (yMax - yMin) * (H - top - bot);
+    let out = "";
+    [BASE, BASE - Math.round(drop / 2 / 4) * 4, BASE - drop].forEach(v => {
+      out += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(v) + '" y2="' + y(v) + '" stroke="var(--line)"/>';
+      out += '<text class="mut" x="4" y="' + (y(v) + 4) + '">' + fmt(v) + "</text>";
+    });
+    [60, 600].forEach(t => { out += '<line x1="' + x(t) + '" x2="' + x(t) + '" y1="' + top + '" y2="' + (H - bot) + '" stroke="var(--fg)" stroke-dasharray="4 4"/><text x="' + (x(t) - (t === 600 ? 34 : -4)) + '" y="' + (top + 10) + '">' + t + " s</text>"; });
+    [0, 120, 240, 360, 480].forEach(t => { if (W < 520 && t % 240) return; out += '<text class="mut" x="' + (x(t) - 6) + '" y="' + (H - 8) + '">' + t + "</text>"; });
+    h.alarms.forEach(a => { out += '<line x1="' + x(a) + '" x2="' + x(a) + '" y1="' + (H - bot) + '" y2="' + (H - bot + 9) + '" stroke="var(--alarm)" stroke-width="2"/>'; });
+    const pl = k => h.samples.map((p, i) => (i ? "L" : "M") + x(p.t).toFixed(1) + " " + y(p[k]).toFixed(1)).join(" ");
+    out += '<path d="' + pl("min") + '" fill="none" stroke="var(--hot)" stroke-width="2" stroke-dasharray="6 4"/>';
+    out += '<path d="' + pl("free") + '" fill="none" stroke="var(--accent)" stroke-width="2"/>';
+    h.samples.forEach(p => { out += '<circle cx="' + x(p.t) + '" cy="' + y(p.free) + '" r="3.2" fill="var(--accent)"/>'; });
+    s.innerHTML = out;
+    const f60 = h.freeAt(60), f600 = h.freeAt(600), m60 = h.minAt(60), m600 = h.minAt(600);
+    $("h60").textContent = fmt(f60); $("h600").textContent = fmt(f600);
+    $("hmin").textContent = fmt(m60) + " → " + fmt(m600);
+    const ok = f60 === f600 && m60 === m600;
+    $("hverd").textContent = ok ? "pass" : "fail"; $("hv").className = "stat " + (ok ? "pass" : "fail");
+  }
+  ["h-mode", "h-bytes", "h-apm", "h-per"].forEach(id => $(id).addEventListener("input", draw2));
+
+  /* ---------- section 3 ---------- */
+  const PCLS = { tick: "p-tick", deb: "p-deb", fsm: "p-fsm", crc: "p-crc", dump: "p-dump" };
+  function draw3() {
+    const deb = +$("l-deb").value, dump = $("l-dump").checked;
+    $("v-deb").textContent = deb + " × 1 ms";
+    const parts = latParts(deb, dump), inLat = parts.filter(p => !p.out).reduce((a, p) => a + p.us, 0);
+    const scale = 20000, sc = 50000;
+    $("tr-a").innerHTML = parts.filter(p => !p.out && p.us > 0).map(p => '<i class="' + PCLS[p.k] + '" style="width:' + Math.min(100, p.us / scale * 100) + '%" title="' + p.k + '"></i>').join("") + '<b style="left:calc(100% - 2px)"></b>';
+    $("lv-a").textContent = fmt(inLat) + " µs";
+    $("lv-a").style.color = inLat > scale ? "var(--alarm)" : "";
+    $("tr-s").innerHTML = '<i class="p-sb" style="width:' + (7720 / sc * 100) + '%"></i><b style="left:calc(100% - 2px)"></b>';
+    $("lv-s").textContent = "7 720 µs";
+    const rows = [
+      ["p-tick", "Contact → first tick sees it", "0 … 1 000 µs", "the 1 kHz tick (APP_TICK_PERIOD_US). Not inside lat_us: it starts at that tick."],
+      ["p-deb", "Debounce: " + deb + " equal samples", fmt((deb - 1) * 1000) + " µs", "(samples − 1) × 1 ms. Yours: APP_BTN_DEBOUNCE_SAMPLES 8 → 7 000; T10 lat_us = 7 000."],
+      ["p-fsm", "Queue → control task → FSM → indicator → LED pins", "≈ 30 … 60 µs", "T12: lat_us 7 032 … 7 062, minus the 7 000 debounce."],
+      ["p-crc", "Black-box entry, CRC-16 bit by bit", "≈ 0.6 ms", "T13: 7 671 … 7 729 after the black box, T12 ≤ 7 062 before it."],
+      ["p-dump", "Press arrives during a dump pass", dump ? "up to 6 960 µs" : "0 (box off)", "T13: longest dump pass 6.96 ms (2 lines per pass)."]
+    ];
+    $("ltab").innerHTML = rows.map(r => '<tr><td data-l="Part"><i class="sw ' + r[0] + '"></i>' + r[1] + '</td><td data-l="Time" class="num">' + r[2] + '</td><td data-l="Source" class="note">' + r[3] + "</td></tr>").join("");
+  }
+  ["l-deb", "l-dump"].forEach(id => $(id).addEventListener("input", draw3));
+
+  /* ---------- section 4 ---------- */
+  let d4;
+  const STC = { STANDBY: "var(--sleep)", NORMAL: "var(--ok-soft)", ALARM: "var(--alarm)", ALARM_ACK: "var(--alarm-soft)" };
+  function reset4(bug) {
+    d4 = devNew(bug);
+    devStep(d4, 6000); /* pre-run: 6 s of standby history */
+    $("a-shake").setAttribute("aria-pressed", "false");
+  }
+  function draw4() {
+    const s = $("tl"), W = s.clientWidth || 600, H = s.clientHeight || 150, L = W < 520 ? 52 : 70, R = 8, span = 30000;
+    const t1 = Math.max(span, d4.t), t0 = t1 - span, x = t => L + (Math.max(t0, t) - t0) / span * (W - L - R);
+    let out = '<text class="mut" x="4" y="34">state</text><text class="mut" x="4" y="80">CPU</text><text class="mut" x="4" y="122">log</text>';
+    d4.segs.forEach((g, i) => {
+      const a = g.t0, b = i + 1 < d4.segs.length ? d4.segs[i + 1].t0 : d4.t;
+      if (b < t0) return;
+      const xa = x(a), xb = x(b);
+      out += '<rect x="' + xa + '" y="18" width="' + Math.max(0, xb - xa) + '" height="24" fill="' + STC[g.st] + '" stroke="var(--line)"/>';
+      if (xb - xa > 70) out += '<text x="' + (xa + 6) + '" y="35">' + g.st + "</text>";
+      if (g.sb) {
+        out += '<rect x="' + xa + '" y="62" width="' + Math.max(0, xb - xa) + '" height="26" fill="var(--sleep)" stroke="var(--accent)"/>';
+        for (let t = Math.ceil(Math.max(a, t0) / 100) * 100; t < b; t += 100) out += '<line x1="' + x(t) + '" x2="' + x(t) + '" y1="62" y2="88" stroke="var(--fg)" stroke-width="1"/>';
+      } else out += '<rect x="' + xa + '" y="62" width="' + Math.max(0, xb - xa) + '" height="26" fill="var(--fg)"/>';
+    });
+    d4.log.forEach(l => {
+      if (l.t < t0) return;
+      if (l.cls === "sl") out += '<rect x="' + (x(l.t) - 3) + '" y="108" width="6" height="18" rx="2" fill="var(--accent)"/>';
+      else if (l.txt.indexOf("sampler: samples") >= 0) out += '<rect x="' + (x(l.t) - 2) + '" y="112" width="4" height="10" rx="1" fill="var(--muted)"/>';
+    });
+    out += '<text class="mut" x="' + L + '" y="146">−30 s</text><text class="mut" x="' + (W - R - 30) + '" y="146">now</text>';
+    s.innerHTML = out;
+    $("chip").textContent = d4.st; $("chip").className = "chip " + d4.st;
+    $("a-cnt").textContent = d4.win ? String(d4.win.n) : "– (window closed)";
+    if (d4.result) {
+      $("a-resb").textContent = d4.result.n + " lines in " + d4.result.s.toFixed(1) + " s · " + (d4.result.n === 0 ? "pass" : "fail");
+      $("a-res").className = "stat " + (d4.result.n === 0 ? "pass" : "fail");
+    } else { $("a-resb").textContent = "none yet"; $("a-res").className = "stat"; }
+    fillLog($("log4"), d4.log, 60);
+    $("a-bug").setAttribute("aria-pressed", String(d4.bug));
+  }
+  $("a-shake").onclick = () => { const on = !d4.shake; shake(d4, on); $("a-shake").setAttribute("aria-pressed", String(on)); $("a-shake").textContent = on ? "Stop shaking" : "Shake"; };
+  $("a-ack").onclick = () => ack(d4);
+  $("a-mode").onclick = () => mode(d4);
+  $("a-reset").onclick = () => { reset4(d4.bug); $("a-shake").textContent = "Shake"; };
+  $("a-bug").onclick = () => { d4.bug = !d4.bug; draw4(); };
+  document.querySelectorAll('input[name="pr"]').forEach(r => r.addEventListener("change", () => { $("a-reveal").disabled = false; $("a-revtxt").textContent = "Now press Reveal and watch the counter."; }));
+  let script4 = null;
+  $("a-reveal").onclick = () => {
+    reset4(true); $("a-shake").textContent = "Shake";
+    const t = d4.t;
+    script4 = [[t + 1200, () => { shake(d4, true); }], [t + 3500, () => ack(d4)], [t + 5000, () => shake(d4, false)], [t + 7500, () => mode(d4)]];
+    $("a-revtxt").textContent = "Playing: shake, ACK, stop, MODE …";
+  };
+
+  /* ---------- main loop ---------- */
+  reset1(); draw2(); draw3(); reset4(false); draw4();
+  const ro1 = new ResizeObserver(() => draw1()); ro1.observe($("cv1"));
+  const ro2 = new ResizeObserver(draw2); ro2.observe($("hp"));
+  const ro4 = new ResizeObserver(draw4); ro4.observe($("tl"));
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(100, now - last); last = now;
+    if (run1 && !d1.done) { dtAdvance(d1, d1.simUs + dt * 1000 * +$("i-speed").value); if (d1.done) run1 = false; draw1(); }
+    if (script4) {
+      while (script4.length && d4.t + dt >= script4[0][0]) { devStep(d4, script4[0][0]); script4.shift()[1](); }
+      if (!script4.length) script4 = null;
+    }
+    devStep(d4, d4.t + dt);
+    if (!script4 && d4.result && $("a-revtxt").textContent.indexOf("Playing") === 0) $("a-revtxt").textContent = "Done. Compare the counter with your prediction.";
+    draw4();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>

@@ -206,7 +206,7 @@ esp_err_t mpu6050_set_cycle_mode(hal_i2c_dev_t dev, uint8_t lp_wake)
     return write_checked(dev, (uint8_t)MPU6050_REG_PWR_MGMT_1, pwr1_cycle, (uint8_t)MPU6050_ALL_BITS);
 }
 
-esp_err_t mpu6050_set_active(hal_i2c_dev_t dev)
+esp_err_t mpu6050_set_active_clock(hal_i2c_dev_t dev)
 {
     /* The reverse order of mpu6050_set_cycle_mode(). Gyros on first (PWR_MGMT_2 = 0, also LP_WAKE
      * back to its reset value), because the PLL selected next takes its clock from the X gyro. */
@@ -216,17 +216,27 @@ esp_err_t mpu6050_set_active(hal_i2c_dev_t dev)
     }
 
     /* Then the same PWR_MGMT_1 as mpu6050_init(): awake, no cycle, temperature on, X-gyro PLL. */
-    err = write_checked(dev, (uint8_t)MPU6050_REG_PWR_MGMT_1, (uint8_t)MPU6050_PWR_CLKSEL_PLL_XGYRO,
-                        (uint8_t)MPU6050_ALL_BITS);
-    if (err != ESP_OK) {
-        return err;
-    }
+    return write_checked(dev, (uint8_t)MPU6050_REG_PWR_MGMT_1, (uint8_t)MPU6050_PWR_CLKSEL_PLL_XGYRO,
+                         (uint8_t)MPU6050_ALL_BITS);
+}
 
-    /* Last, data-ready back on: from here the INT pin pulses at 1 kHz again (CONFIG, SMPLRT_DIV and
+esp_err_t mpu6050_data_ready_enable(hal_i2c_dev_t dev)
+{
+    /* Data-ready back on: from here the INT pin pulses at 1 kHz again (CONFIG, SMPLRT_DIV and
      * INT_PIN_CFG were never touched, so they still hold the T06/T07 setup). The caller must have
      * the sampler ready before this call. */
     return write_checked(dev, (uint8_t)MPU6050_REG_INT_ENABLE, (uint8_t)MPU6050_INT_DATA_RDY_EN,
                          (uint8_t)MPU6050_INT_ENABLE_DEFINED);
+}
+
+esp_err_t mpu6050_set_active(hal_i2c_dev_t dev)
+{
+    /* Both steps at once, without the settle time: for recovery paths that only need a known state. */
+    const esp_err_t err = mpu6050_set_active_clock(dev);
+    if (err != ESP_OK) {
+        return err;
+    }
+    return mpu6050_data_ready_enable(dev);
 }
 
 esp_err_t mpu6050_sleep(hal_i2c_dev_t dev)
