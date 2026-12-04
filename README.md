@@ -268,6 +268,10 @@ held at boot: mode=1 (consumed)                  ← the wake press does not als
 
 ## Hardware
 
+| Bench | Demo video (1:38, click to play) |
+|---|---|
+| <img src="docs/media/bench.jpg" alt="Bench: ESP32-S3 board, GY-521, BMP280, two buttons, four LEDs on a breadboard" width="360"> | <a href="docs/media/demo.mp4"><img src="docs/media/demo-poster.jpg" alt="Demo video: LEDs reacting to shaking, the finger heat test and the buttons" width="300"></a> |
+
 ![Wiring](docs/wiring.svg)
 
 | Signal | GPIO | Notes |
