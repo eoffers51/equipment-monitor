@@ -7,19 +7,19 @@ project(host_test C)
 # Where ESP-IDF is (only Unity is taken from it): pass -DIDF_PATH=... or set the IDF_PATH variable
 set(IDF_PATH "$ENV{IDF_PATH}" CACHE PATH "ESP-IDF directory")
 if(NOT EXISTS "${IDF_PATH}/components/unity")
-    message(FATAL_ERROR "ESP-IDF not found: pass -DIDF_PATH=C:/esp/v6.0.2/esp-idf")
+    message(FATAL_ERROR "ESP-IDF not found: pass -DIDF_PATH=<esp-idf directory> (run_tests.sh / run_tests.ps1 do this)")
 endif()
 
 set(UNITY_DIR "${IDF_PATH}/components/unity/unity/src")
 set(COMPONENTS_DIR "${CMAKE_CURRENT_LIST_DIR}/../components")
 
-# One test_<component>.c per logic component; later tasks add analysis, button_decoder,
-# monitor_fsm, indicator and blackbox here (ADR-006).
+# One test_<name>.c per logic module (ADR-006).
 add_executable(host_test
     test_main.c
     test_bmp280_calc.c
     test_analysis.c
     test_threshold.c
+    test_ambient.c
     test_button_decoder.c
     test_monitor_fsm.c
     test_indicator.c
@@ -28,6 +28,7 @@ add_executable(host_test
     "${COMPONENTS_DIR}/bmp280_calc/bmp280_calc.c"
     "${COMPONENTS_DIR}/analysis/analysis.c"
     "${COMPONENTS_DIR}/analysis/threshold.c"
+    "${COMPONENTS_DIR}/analysis/ambient.c"
     "${COMPONENTS_DIR}/button_decoder/button_decoder.c"
     "${COMPONENTS_DIR}/monitor_fsm/monitor_fsm.c"
     "${COMPONENTS_DIR}/indicator/indicator.c"

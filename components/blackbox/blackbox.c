@@ -179,7 +179,7 @@ const char *blackbox_type_name(uint8_t type)
 {
     /* Designated initializers: each name sits at its enum value; gaps read as NULL. */
     static const char *const NAMES[] = {
-        [BB_EV_RESET] = "RESET", [BB_EV_STATE] = "STATE", [BB_EV_BUTTON] = "BUTTON",  [BB_EV_LEVEL] = "LEVEL",
+        [BB_EV_RESET] = "RESET",         [BB_EV_STATE] = "STATE", [BB_EV_BUTTON] = "BUTTON", [BB_EV_LEVEL] = "LEVEL",
         [BB_EV_I2C_FAULT] = "I2C_FAULT", [BB_EV_SLEEP] = "SLEEP", [BB_EV_WAKE] = "WAKE",
     };
     if (type >= sizeof(NAMES) / sizeof(NAMES[0]) || NAMES[type] == NULL) {

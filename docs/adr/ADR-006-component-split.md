@@ -59,3 +59,7 @@ The HAL component is named `board_hal`, not `hal`. ESP-IDF ships its own `hal` c
 
 ## Amendment 2026-11-10: drivers may use `hal_time.h`
 Sensor drivers may include `hal_time.h` as well as `hal_i2c.h`. Datasheet sequences need short waits (BME280 start-up 2 ms after a soft reset, T05; MPU-6050 wake-up after a reset, T06), and ADR-006 keeps FreeRTOS out of drivers. `hal_time_delay_ms()` (round up to ticks + 1 tick, capped at `HAL_TIME_DELAY_MAX_MS`) gives them that wait without a FreeRTOS header. Drivers still use no other `board_hal` header, although `REQUIRES board_hal` makes them visible; code review checks this. Decided by the user in chat.
+
+## Review note 2026-12-04 (project review, after T18)
+
+The ambient-temperature rules added in T18 (learn at power-on, only down, plausible range) were written inside `main/control_task.c`, where no host test could reach them. They moved to `components/analysis/ambient.c` (hardware-free, 10 host tests); the control task keeps only the effects (RTC RAM, thresholds, log line). Rule for later work: if code in `main/` makes a decision from plain numbers, it belongs in a logic component.

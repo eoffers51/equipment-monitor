@@ -20,7 +20,7 @@ typedef enum {
     BB_EV_STATE = 2,     /* arg = new fsm_state_t, aux = old fsm_state_t */
     BB_EV_BUTTON = 3,    /* arg = button event code, aux = 0 */
     BB_EV_LEVEL = 4,     /* arg = signal (0 vibration, 1 temperature), aux = new level */
-    BB_EV_I2C_FAULT = 5, /* arg = 0, aux = error count when the counter crossed its step */
+    BB_EV_I2C_FAULT = 5, /* sensor / I2C fault: arg = the caller's fault kind (0 = read errors), aux = error count */
     BB_EV_SLEEP = 6,     /* T16: arg = 0, aux = sleep cycles (low 16 bits) */
     BB_EV_WAKE = 7, /* T16: arg = EXT1 pin mask (bit n = GPIOn, buttons 4/5 → 0x10/0x20/0x30), aux = sleep cycles */
 } bb_type_t;

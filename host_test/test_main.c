@@ -4,6 +4,7 @@
 void run_bmp280_calc_tests(void);
 void run_analysis_tests(void);
 void run_threshold_tests(void);
+void run_ambient_tests(void);
 void run_button_decoder_tests(void);
 void run_monitor_fsm_tests(void);
 void run_indicator_tests(void);
@@ -23,6 +24,7 @@ int main(void)
     run_bmp280_calc_tests();
     run_analysis_tests();
     run_threshold_tests();
+    run_ambient_tests();
     run_button_decoder_tests();
     run_monitor_fsm_tests();
     run_indicator_tests();

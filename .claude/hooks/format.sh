@@ -6,6 +6,8 @@ case "$f" in
 *.c | *.h) ;;
 *) exit 0 ;;
 esac
-cf=$(ls /c/Espressif/tools/esp-clang/*/esp-clang/bin/clang-format.exe 2>/dev/null | tail -1)
+# Linux (eim install in ~/.espressif) first, then the old Windows install.
+cf=$(ls "$HOME"/.espressif/tools/esp-clang/*/esp-clang/bin/clang-format 2>/dev/null | tail -1)
+[ -n "$cf" ] || cf=$(ls /c/Espressif/tools/esp-clang/*/esp-clang/bin/clang-format.exe 2>/dev/null | tail -1)
 [ -n "$cf" ] || exit 0
 "$cf" -i --style=file "$f"

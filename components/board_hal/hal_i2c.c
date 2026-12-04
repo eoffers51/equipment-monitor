@@ -56,12 +56,11 @@ static uint32_t s_scl_hz;
 static hal_i2c_slot_t s_devs[HAL_I2C_MAX_DEVICES];
 static uint8_t s_dev_count;
 
-/* I2C errors since boot (§1). Only app_main touches the bus today, so one task reads and
- * increments it. Once the sampler task (T07) shares the bus, revisit this: reading an aligned
- * 32-bit value is a single load on Xtensa (safe), but `s_err_count++` is load, add, store, and two
- * tasks interleaving those steps can lose a count. Also at T07: a probe that cannot get the bus
- * lock in time returns the same ESP_ERR_TIMEOUT as a stuck bus (i2c_master.c:1358-1360), so
- * "waited for the other task" would be counted as a bus fault. */
+/* I2C errors since boot (§1). No lock: the bus has ONE user at a time. At boot and in active mode
+ * that is the sampler task; in standby and on the way into deep sleep it is the control task, after
+ * the sampler has parked and acknowledged (sampler_park() / sampler_resume(), T15). So `s_err_count++`
+ * (load, add, store) is never interleaved between two tasks, and no transfer ever waits for the
+ * driver's bus lock. Reading it from another task is one aligned 32-bit load. */
 static uint32_t s_err_count;
 
 /* True if `addr7` is in the device table. A linear search: the table holds two entries. */
@@ -276,9 +275,10 @@ esp_err_t hal_i2c_bus_reset(void)
      *    middle of sending a byte keeps holding SDA low; these clocks let it finish the byte and
      *    let go of SDA.
      * 3. The driver's bus status goes back to idle (i2c_master.c:1252).
-     * It does not take the driver's bus lock, so it must never run while another task may be
-     * using the bus (from T07 on), and its bus clear waits without yielding the CPU
-     * (i2c_master.c:86-95): revisit both when the sampler and the task watchdog arrive.
+     * It does not take the driver's bus lock, so only the task that owns the bus may call it (the
+     * sampler, after APP_SAMPLER_ERR_STREAK_RESET failed reads in a row: one owner at a time, see
+     * s_err_count above). Its bus clear waits without yielding the CPU (i2c_master.c:86-95), for
+     * 9 SCL pulses, far below the 1 s task watchdog.
      * Not counted: see hal_i2c.h. */
     return i2c_master_bus_reset(s_bus);
 }

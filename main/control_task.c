@@ -11,12 +11,14 @@
 #include "esp_err.h"
 #include "esp_log.h"
 
+#include "ambient.h"
 #include "analysis.h"
 #include "app_config.h"
 #include "bmp280.h"
 #include "bmp280_calc.h"
 #include "board_pins.h"
 #include "buttons.h"
+#include "events.h"
 #include "hal_gpio.h"
 #include "hal_i2c.h"
 #include "hal_ledc.h"
@@ -149,39 +151,28 @@ static uint32_t now_ms(void)
 #define CENTI_ARGS(c)                                                                                                  \
     ((c) < 0) ? "-" : "", (((c) < 0) ? -(c) : (c)) / CENTI_PER_DEGREE, (((c) < 0) ? -(c) : (c)) % CENTI_PER_DEGREE
 
-/* T18: temperature thresholds relative to the ambient (see app_config.h). */
-static bool s_temp_ready;
-static int32_t s_ambient; /* the baseline in use (0.01 degC) */
-static int32_t s_amb_sum;
-static uint32_t s_amb_n;
+/* T18: temperature thresholds relative to the ambient (see app_config.h). The rules (learn, only
+ * down, plausible range) are in the hardware-free `ambient` module; here they only take effect. */
+static ambient_t s_ambient;
+static bool s_temp_ready; /* the temperature thresholds are set: a level can be computed */
 
-static void temp_thresholds_set(int32_t ambient, const char *how)
+/* Set the temperature thresholds from the ambient in use and log them. `store`: also keep the value
+ * in RTC RAM for every later boot until power-off (not needed for a value that came from there). */
+static void temp_thresholds_set(const char *how, bool store)
 {
-    s_ambient = ambient;
-    s_temp_ready = threshold_init(&s_temp, ambient + APP_TEMP_WARN_ON_DELTA, ambient + APP_TEMP_WARN_OFF_DELTA,
-                                  ambient + APP_TEMP_ALARM_ON_DELTA, ambient + APP_TEMP_ALARM_OFF_DELTA,
-                                  APP_QUALIFY_MS);
+    const int32_t ambient = ambient_value(&s_ambient);
+    if (store) {
+        hal_rtcmem_ambient_set(ambient);
+    }
+    s_temp_ready =
+        threshold_init(&s_temp, ambient + APP_TEMP_WARN_ON_DELTA, ambient + APP_TEMP_WARN_OFF_DELTA,
+                       ambient + APP_TEMP_ALARM_ON_DELTA, ambient + APP_TEMP_ALARM_OFF_DELTA, APP_QUALIFY_MS);
+    if (!s_temp_ready) {
+        /* A typo in the APP_TEMP_*_DELTA values: say so, like the vibration thresholds do at boot. */
+        ESP_LOGE(TAG, "temperature deltas out of order in app_config.h: no temperature level");
+    }
     ESP_LOGI(TAG, "ambient=" CENTI_FMT " C (%s): warning " CENTI_FMT " C, alarm " CENTI_FMT " C", CENTI_ARGS(ambient),
              how, CENTI_ARGS(ambient + APP_TEMP_WARN_ON_DELTA), CENTI_ARGS(ambient + APP_TEMP_ALARM_ON_DELTA));
-}
-
-/* Called with each window mean until the ambient is known. Mean of the first windows, checked for a
- * plausible room temperature, then stored in RTC RAM for every later boot until power-off. */
-static void temp_learn_ambient(int32_t mean_centi)
-{
-    s_amb_sum += mean_centi; /* 20 x ~3000 fits easily in int32 */
-    s_amb_n++;
-    if (s_amb_n < APP_TEMP_AMBIENT_LEARN_WINDOWS) {
-        return;
-    }
-    int32_t ambient = s_amb_sum / (int32_t)s_amb_n;
-    const char *how = "measured";
-    if (ambient < APP_TEMP_AMBIENT_MIN_CENTI || ambient > APP_TEMP_AMBIENT_MAX_CENTI) {
-        ambient = APP_TEMP_AMBIENT_DEFAULT_CENTI;
-        how = "implausible, default used";
-    }
-    hal_rtcmem_ambient_set(ambient);
-    temp_thresholds_set(ambient, how);
 }
 
 /* T09: both signals through their thresholds, one log line per level change (never per window). */
@@ -205,25 +196,36 @@ static void feed_thresholds(const analysis_result_t *w, uint32_t rate_hz)
                  threshold_level_name(to), t, vib);
     }
 
-    /* No temperature in this window (BMP280 missing or failed): no time passes for it either.
-     * T18: no temperature level until the ambient is known (first second after power-on). */
-    if (w->n_temp > 0U && !s_temp_ready) {
-        temp_learn_ambient(w->temp_mean_centi);
-    } else if (w->n_temp > 0U) {
-        /* T18: the ambient may only go DOWN. Learned while the sensor was still warm, it corrects
-         * itself as the sensor cools; a hot machine never raises it, so an alarm cannot "learn itself
-         * away". Only in NORMAL (nothing to reset), and in 0.1 degC steps so the window noise does
-         * not re-init the thresholds every 50 ms. */
-        if (s_temp.level == LEVEL_NORMAL && w->temp_mean_centi <= s_ambient - APP_TEMP_AMBIENT_STEP_CENTI) {
-            hal_rtcmem_ambient_set(w->temp_mean_centi);
-            temp_thresholds_set(w->temp_mean_centi, "lowered");
-        }
-        const threshold_level_t temp_from = s_temp.level;
-        if (threshold_feed(&s_temp, w->temp_mean_centi, dt_ms, &to)) {
-            blackbox_add(s_bb, BB_EV_LEVEL, 1U, (uint16_t)to, t); /* arg 1 = temperature */
-            ESP_LOGI(TAG, "level temp %s->%s t=%" PRIu32 " value=" CENTI_FMT " C", threshold_level_name(temp_from),
-                     threshold_level_name(to), t, CENTI_ARGS(w->temp_mean_centi));
-        }
+    /* No temperature in this window (BMP280 missing or failed): no time passes for it either. */
+    if (w->n_temp == 0U) {
+        return;
+    }
+    /* T18: the ambient is learned from the first windows after power-on and may only go DOWN after
+     * that, and only while the temperature level is NORMAL (nothing to reset): see ambient.h. */
+    const bool was_known = ambient_known(&s_ambient);
+    const bool may_lower = s_temp_ready && s_temp.level == LEVEL_NORMAL;
+    switch (ambient_feed(&s_ambient, w->temp_mean_centi, may_lower)) {
+    case AMBIENT_MEASURED:
+        temp_thresholds_set("measured", true);
+        break;
+    case AMBIENT_DEFAULTED:
+        temp_thresholds_set("implausible, default used", true);
+        break;
+    case AMBIENT_LOWERED:
+        temp_thresholds_set("lowered", true);
+        break;
+    default:
+        break;
+    }
+    /* No temperature level until the ambient is known (the first second after power-on). */
+    if (!was_known || !s_temp_ready) {
+        return;
+    }
+    const threshold_level_t temp_from = s_temp.level;
+    if (threshold_feed(&s_temp, w->temp_mean_centi, dt_ms, &to)) {
+        blackbox_add(s_bb, BB_EV_LEVEL, 1U, (uint16_t)to, t); /* arg 1 = temperature */
+        ESP_LOGI(TAG, "level temp %s->%s t=%" PRIu32 " value=" CENTI_FMT " C", threshold_level_name(temp_from),
+                 threshold_level_name(to), t, CENTI_ARGS(w->temp_mean_centi));
     }
 }
 
@@ -313,8 +315,8 @@ static struct {
     int64_t wake_us; /* when the last sleep ended (-1: no sleep yet), for awake_max */
     int64_t awake_max_us;
     int32_t temp_centi;
-    bool bmp_had_data; /* T18: a real BMP280 result exists, so raw 0x80000 is data (24.15 degC) */
-    uint32_t cycles, i2c_err, resync;              /* per second */
+    bool bmp_had_data;                /* T18: a real BMP280 result exists, so raw 0x80000 is data (24.15 degC) */
+    uint32_t cycles, i2c_err, resync; /* per second */
     uint32_t wake_timer, wake_gpio, wake_other;    /* per second: real sleeps by wake cause */
     uint32_t skip_short, skip_pin, rejected, busy; /* per second: passes that did not sleep */
 } s_sb;
@@ -749,6 +751,21 @@ static void handle_button(const app_btn_evt_t *b, uint32_t t_ms)
     }
 }
 
+/* The fault kinds of main/events.h in words, for the log line and the dump. */
+static const char *fault_name(uint8_t kind)
+{
+    switch (kind) {
+    case APP_FAULT_I2C:
+        return "i2c";
+    case APP_FAULT_MPU_INIT:
+        return "mpu6050 not started";
+    case APP_FAULT_BMP_INIT:
+        return "bmp280 not started";
+    default:
+        return "?";
+    }
+}
+
 /* What a record's arg means, in words, for the dump. Only the black box stores numbers. */
 static const char *record_detail(const bb_record_t *r)
 {
@@ -761,6 +778,8 @@ static const char *record_detail(const bb_record_t *r)
         return button_decoder_event_name((btn_event_type_t)r->arg);
     case BB_EV_LEVEL:
         return (r->arg == 0U) ? "vib" : "temp";
+    case BB_EV_I2C_FAULT:
+        return fault_name(r->arg);
     default:
         return "";
     }
@@ -816,7 +835,7 @@ static void handle_fault(const app_fault_evt_t *f, uint32_t t_ms)
     /* aux is 16 bits: a count above 65535 is stored as 65535 ("at least"). */
     const uint16_t aux = (f->count > UINT16_MAX) ? UINT16_MAX : (uint16_t)f->count;
     blackbox_add(s_bb, BB_EV_I2C_FAULT, (uint8_t)f->kind, aux, t_ms);
-    ESP_LOGW(TAG, "fault i2c count=%" PRIu32 " t=%" PRIu32, f->count, t_ms);
+    ESP_LOGW(TAG, "fault %s count=%" PRIu32 " t=%" PRIu32, fault_name((uint8_t)f->kind), f->count, t_ms);
 }
 
 static void handle_window(const analysis_result_t *w, window_stats_t *ws, uint32_t t_ms, uint32_t rate_hz)
@@ -849,10 +868,20 @@ static void control_task(void *arg)
         ESP_LOGE(TAG, "thresholds out of order in app_config.h: no levels");
     }
     /* T18: after a reset, crash or deep-sleep wake the ambient from power-on is still in RTC RAM;
-     * after a power-on it is learned from the first second of readings (temp_learn_ambient). */
-    int32_t ambient = 0;
-    if (hal_rtcmem_ambient_get(&ambient)) {
-        temp_thresholds_set(ambient, "kept from power-on");
+     * after a power-on it is learned from the first second of readings (ambient_feed). */
+    const ambient_cfg_t acfg = {
+        .min_centi = APP_TEMP_AMBIENT_MIN_CENTI,
+        .max_centi = APP_TEMP_AMBIENT_MAX_CENTI,
+        .default_centi = APP_TEMP_AMBIENT_DEFAULT_CENTI,
+        .learn_windows = APP_TEMP_AMBIENT_LEARN_WINDOWS,
+        .step_centi = APP_TEMP_AMBIENT_STEP_CENTI,
+    };
+    if (!ambient_init(&s_ambient, &acfg)) {
+        ESP_LOGE(TAG, "ambient settings out of order in app_config.h");
+    }
+    int32_t kept = 0;
+    if (hal_rtcmem_ambient_get(&kept) && ambient_restore(&s_ambient, kept)) {
+        temp_thresholds_set("kept from power-on", false);
     }
 
     const indicator_cfg_t icfg = {.hang_ms = APP_BTN_HANG_MS, .crash_ms = APP_BTN_CRASH_MS};
@@ -935,7 +964,9 @@ bool control_post(const app_evt_t *evt)
 {
     /* Timeout 0: the caller is the 1 kHz sampler; waiting for room would stall the next sample. */
     if (s_evt_q == NULL || xQueueSend(s_evt_q, evt, 0) != pdTRUE) {
-        s_drops++; /* only the sampler posts from a task: one writer, so ++ needs no lock */
+        /* One writer at a time, so ++ needs no lock: the sampler task posts, and the control task
+         * itself only while the sampler is parked (standby_bus_fault() -> sampler_count_i2c_fault()). */
+        s_drops++;
         return false;
     }
     return true;

@@ -20,7 +20,7 @@ _Static_assert((APP_SAMPLE_RATE_HZ * APP_WINDOW_MS) % 1000U == 0U, "window must 
 /* §8: standby sample rate. */
 #define APP_STANDBY_RATE_HZ 10U
 
-/* T02: boot-log repeat period. */
+/* How often app_main logs uptime and free heap (§9: the heap must stay flat). */
 #define APP_STATUS_LOG_PERIOD_MS 10000U
 
 /* §5 / T03: blue load LED PWM. 5 kHz is far above what the eye (or the camera) sees as flicker. */
@@ -58,7 +58,7 @@ _Static_assert(APP_I2C_SCAN_FIRST_ADDR <= APP_I2C_SCAN_LAST_ADDR && APP_I2C_SCAN
 /* T07 sampler task (main/sampler_task.c, ADR-001).
  * Core 1: logging, app_main and (later) the control task stay on core 0, so they cannot delay the
  *   data-ready ISR or the read. The ISR follows the task's core (installed from the task).
- * Priority 10: above everything of ours (temp task 2, app_main 1) and below the IDF's own system
+ * Priority 10: above everything of ours (control task 5, app_main 1) and below the IDF's own system
  *   tasks that must not be starved (esp_timer 22, ipc 24).
  * Timeout 100 ms: 100 missing samples in a row means INT is dead (wire, sensor), counted as no_int.
  * Stats once per second (T07 step 4). */

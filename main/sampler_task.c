@@ -87,8 +87,8 @@ typedef struct {
  * folded in once their second is over, so a value can't be missed even if the logger skipped a line
  * (the report queue overwrites). Only the sampler task writes it; the logger gets a copy. */
 typedef struct {
-    int64_t dt_min_us; /* smallest sample interval since boot */
-    int64_t dt_max_us; /* largest sample interval since boot */
+    int64_t dt_min_us;   /* smallest sample interval since boot */
+    int64_t dt_max_us;   /* largest sample interval since boot */
     int64_t dt_max_at_s; /* uptime (s) of the second in which dt_max happened: what else was going on? */
     uint32_t samples;
     uint32_t lost;

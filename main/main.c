@@ -1,47 +1,21 @@
 /*
- * Equipment Health Monitor.
- * T02: logs the IDF version, why the chip started (§6) and the free heap (§9),
- *      then repeats uptime and heap every APP_STATUS_LOG_PERIOD_MS.
- * T03: sets up the four LEDs, all dark (blue on LEDC PWM at duty 0). Patterns come with the indicator (T12).
- * T04: starts the shared I2C bus (§1) and scans it for devices at boot.
- *      Both sensors are registered with the HAL, so a missing one counts as an I2C error.
- *      If the scan stops on a bus fault, the bus is reset once.
- *      T04 also rescanned every 5 s; that bring-up rescan ended in T05: 112 probes keep the bus busy for
- *      milliseconds, and from T05 on a task reads the bus every few ms.
- * T05: at boot the bmp280 driver identifies and resets the temperature sensor and reads its
- *      calibration, which is logged. A missing sensor is logged and the firmware runs on without temperature.
- *      It then configures the sensor for its highest temperature rate (normal mode) and logs the two
- *      configuration registers as read back from the chip.
- *      If all of that worked, a TEMPORARY task (temp_rate_task) reads the raw temperature every
- *      APP_TEMP_TASK_PERIOD_MS and once a second logs the temperature and how many reads worked.
- *      The T07 sampler task replaces it.
- * T06: at boot the mpu6050 driver identifies, resets and wakes the accelerometer, then sets it up
- *      for 1 kHz at +-2 g; the four setup registers are logged as read back from the chip.
- *      (The T04 bring-up WHO_AM_I read in i2c_check() went into the driver.)
- *      TEMPORARY (step 3): if that worked, the app_main loop polls the accelerometer every
- *      APP_MPU_POLL_PERIOD_MS and logs x, y, z raw, then corrected by this chip's measured offsets
- *      (APP_MPU_OFFSET_*), and the magnitude in g of the corrected values. T07's interrupt-driven
- *      sampler replaces this.
- * T07: the MPU-6050 INT pin signals data-ready (latched, cleared by any read). The sampler task
- *      (main/sampler_task.c, core 1) is woken by that edge, reads every sample, reads the BMP280 every
- *      6th sample and logs loss and timing counters once a second. It replaced temp_rate_task and
- *      the 10 Hz poll, and is the only user of the I2C bus after boot.
- * T08: the sampler feeds every sample (offset-corrected) and every temperature into `analysis`
- *      (gravity removal, 50 ms window RMS, temperature mean) and sends each window result as
- *      EVT_WINDOW to the control task (main/control_task.c, core 0), which logs one summary per second
- *      and sets the blue LED's duty from every window: max(0, rms_mg - 10) × 255 / 390, at most 255
- *      (10 mg noise floor, user's decision: duty 3 from the sensor noise was faintly visible at rest).
- * T09: the control task runs each window through a threshold per signal (hysteresis + > 200 ms
- *      qualification, analysis/threshold.h) and logs every level change: `level vib NORMAL->ALARM t=<ms>`.
- * T10: a 1 kHz gptimer tick (main/buttons.c, core 0) samples both buttons into the button_decoder and
- *      sends each event to the control task, which logs it with its latency and toggles the green LED
- *      on every press edge (temporary feedback until T12).
- * T12: the control task runs the device FSM (monitor_fsm, docs/fsm.md): window levels and button
- *      events in, actions out through apply(); `indicator` turns the state + time into the four LED
- *      levels every loop pass (10 ms). Logs `state A->B ev=...` and, per press, `lat_us` = contact -> LED.
- * T13: at boot the black box (components/blackbox, 64 events in RTC_NOINIT memory from hal_rtcmem) is
- *      opened and checked (magic, CRC, indices): `blackbox: RESTORED ...` or `blackbox: FRESH (<reason>)`.
- *      Its first entry of every boot is RESET(reset reason), §6.
+ * Equipment Health Monitor: boot and wiring only. The work is done by the tasks this file starts.
+ *
+ * app_main (core 0, priority 1), in this order:
+ *   1. logs the IDF version, the reset reason and the free heap;
+ *   2. opens the black box (RTC no-init RAM) and adds RESET <reason> as the first record of this boot
+ *      (§6), with the watchdog culprit if there is one (T14), then WAKE after a deep sleep (T16);
+ *   3. sets up the four LEDs, all dark (blue on LEDC PWM);
+ *   4. starts the control task (main/control_task.c, core 0): thresholds, FSM, LEDs, black box,
+ *      standby and sleep;
+ *   5. starts the 1 kHz button tick (main/buttons.c, core 0);
+ *   6. starts the sampler task (main/sampler_task.c, core 1), which first runs sensors_boot() below
+ *      (I2C bus, scan, MPU-6050 and BMP280 bring-up) and then reads one sample per data-ready edge;
+ *   7. stays in a loop that prints the sampler's once-a-second report and the heap every 10 s, so
+ *      no log line is ever printed from the sampler itself.
+ *
+ * A sensor that does not come up never stops the firmware: it is logged, written to the black box
+ * as a fault, and the device runs on without that signal.
  */
 
 #include <inttypes.h>
@@ -60,6 +34,7 @@
 #include "bmp280.h"
 #include "buttons.h"
 #include "control_task.h"
+#include "events.h"
 #include "mpu6050.h"
 #include "sampler_task.h"
 #include "hal_gpio.h"
@@ -97,11 +72,12 @@ static hal_i2c_dev_t s_dev_bmp280 = HAL_I2C_DEV_INVALID;
  * bmp280_bringup() and handed to the sampler task at its start (a copy), never changed after. */
 static bmp280_calib_t s_bmp280_calib;
 
-/* Ms since boot on the FreeRTOS tick (1 tick = 1 ms): the same clock the control task stamps its
- * black-box records with, so the t= values of one boot can be compared. */
-static uint32_t tick_ms(void)
+/* Ms since boot on the µs clock: the same clock the control task stamps its black-box records
+ * with (control_task.c now_ms(); since T15 no longer the FreeRTOS tick, which falls behind in light
+ * sleep), so the t= values of one boot can be compared. */
+static uint32_t now_ms(void)
 {
-    return (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+    return (uint32_t)(hal_time_now_us() / US_PER_MS);
 }
 
 /* T14: "sampler,control" -> APP_CULPRIT_BIT_SAMPLER | APP_CULPRIT_BIT_CONTROL. The text is cut in place
@@ -157,7 +133,7 @@ static void blackbox_start(const hal_reset_reason_t *reset)
     const bool has_culprit = hal_rtcmem_culprit_take(culprit, sizeof(culprit));
     const uint16_t aux = has_culprit ? culprit_bits(culprit) : 0U;
 
-    blackbox_add(&s_bb, BB_EV_RESET, (uint8_t)reset->code, aux, tick_ms());
+    blackbox_add(&s_bb, BB_EV_RESET, (uint8_t)reset->code, aux, now_ms());
     if (has_culprit) {
         ESP_LOGI(TAG_BLACKBOX, "+ RESET %d (%s) culprit=%s aux=0x%04x", reset->code, reset->name, culprit,
                  (unsigned)aux);
@@ -341,6 +317,16 @@ static bool bmp280_bringup(void)
     return true;
 }
 
+/* A sensor failed its bring-up. The control task (started before the sampler) puts it in the black
+ * box; the queue keeps the event until that task reads it. */
+static void report_sensor_fault(app_fault_kind_t kind)
+{
+    const app_evt_t evt = {.type = EVT_FAULT, .fault = {.kind = kind, .count = hal_i2c_error_count()}};
+    if (!control_post(&evt)) {
+        ESP_LOGW(TAG_BOOT, "sensor fault %d not recorded: control queue full", (int)kind);
+    }
+}
+
 /* T07: everything that touches the I2C bus at boot, run by the sampler task on CORE 1 before its
  * loop (sampler_task_start(sensors_boot)). Why there and not in app_main: i2c_new_master_bus()
  * allocates the I2C interrupt on the core that calls it. Created from app_main it sat on core 0,
@@ -362,9 +348,17 @@ static bool sensors_boot(sampler_config_t *out)
     ESP_ERROR_CHECK(hal_i2c_add_device((uint8_t)APP_I2C_ADDR_BMP280, &s_dev_bmp280));
     i2c_check();
 
-    /* Only a sensor that is awake and set up is worth sampling. */
+    /* Only a sensor that is awake and set up is worth sampling. One that is not is a fault for the
+     * black box (§6), not only a log line: the device runs on without that signal, and the dump must
+     * say so. Posted, not written here: the control task is the only black-box writer (ADR-002). */
     const bool mpu6050_ok = mpu6050_bringup();
+    if (!mpu6050_ok) {
+        report_sensor_fault(APP_FAULT_MPU_INIT);
+    }
     const bool bmp280_ok = bmp280_bringup();
+    if (!bmp280_ok) {
+        report_sensor_fault(APP_FAULT_BMP_INIT);
+    }
     out->mpu = s_dev_mpu6050;
     out->bmp = bmp280_ok ? s_dev_bmp280 : HAL_I2C_DEV_INVALID;
     out->calib = s_bmp280_calib;
@@ -390,7 +384,7 @@ void app_main(void)
         hal_wake_info_t wake;
         hal_sleep_wake_info(&wake);
         const uint32_t cycles = blackbox_sleep_cycles(&s_bb);
-        blackbox_add(&s_bb, BB_EV_WAKE, (uint8_t)(wake.ext1_pins & 0xFFU), (uint16_t)cycles, tick_ms());
+        blackbox_add(&s_bb, BB_EV_WAKE, (uint8_t)(wake.ext1_pins & 0xFFU), (uint16_t)cycles, now_ms());
         ESP_LOGI(TAG_BOOT, "reset_reason=%d (%s) wake=%s pins=0x%02" PRIx64 " cycles=%" PRIu32, reset.code, reset.name,
                  ((wake.causes & HAL_WAKE_EXT1) != 0U) ? "EXT1" : "OTHER", wake.ext1_pins, cycles);
     }

@@ -3,12 +3,12 @@
 This firmware watches a machine's **vibration** (MPU-6050, 1 kHz) and **temperature** (BMP280-class sensor; the module on the bench is a BME280). It has two buttons, four LEDs, a black box that survives crashes, watchdog self-monitoring and deep sleep.
 It is written in plain C on **ESP-IDF v6.1.1** for the ESP32-S3-DevKitC-1 (YD-ESP32-S3 clone).
 
-**For the reviewer (about 15 min):** the **Spec answers** section below takes each section of [TASK.md](TASK.md) and give the requirement, how it is built (file and function), and the bench proof. The full measured table, with the log line for each value, is in [docs/verification.md](docs/verification.md). Each task's numbers are in [docs/log.md](docs/log.md).
+**For the reviewer (about 15 min):** the **Spec answers** section below takes each section of [TASK.md](TASK.md) and gives the requirement, how it is built (file and function), and the bench proof. The full measured table, with the log line for each value, is in [docs/verification.md](docs/verification.md). Each task's numbers are in [docs/log.md](docs/log.md).
 
 | | |
 |---|---|
 | Build | `idf.py build`: **0 warnings** (checked on a fresh clone) |
-| Host tests | **129 tests, 0 failures**: 6 hardware-free components, Unity + gcc `-Wall -Wextra -Werror -std=c11` |
+| Host tests | **139 tests, 0 failures**: 6 hardware-free components, Unity + gcc `-Wall -Wextra -Werror -std=c11` |
 | Lint | clang-tidy: **0 findings in project code** |
 | Spec check | 12 of 12 rows in `docs/verification.md` pass (10-min soak, 2026-12-04) |
 
@@ -44,7 +44,7 @@ flowchart TB
 
 - **Sampler (core 1):** wakes on every MPU data-ready interrupt, reads the sample, and sends one result per 50 ms window to the control task.
 - **Control task (core 0):** runs every 10 ms. It applies thresholds, runs the FSM, and drives the LEDs, black box, standby and sleep.
-- **Logic components:** take plain values and return results. They have no ESP-IDF headers, so they compile and are tested on a PC. The build enforces this: a logic component has no `REQUIRES`.
+- **Logic components:** take plain values and return results. They have no ESP-IDF headers, so they compile and are tested on a PC. The build enforces this: a logic component lists no ESP-IDF component in its `REQUIRES` (`indicator` requires only `monitor_fsm`, another logic component).
 - **Decisions:** [docs/adr/](docs/adr/) (ADR-001…006, each with amendments from the bench). Device states: [docs/fsm.md](docs/fsm.md).
 
 ## State machine
@@ -112,7 +112,7 @@ Rules worth knowing:
 |---|---|---|
 | RMS of dynamic acceleration (gravity removed) | `analysis`: a per-axis EMA (α = 1/256) tracks gravity. The magnitude of (sample − gravity) gives the RMS over 50-sample windows, in mg. | at rest 5–6 mg, shaking 539–973 mg; host test with a 50 Hz sine: −0.2 % |
 | Temperature mean | `analysis`: mean of the readings in the same window | at rest 21.28–21.30 °C |
-| Warning and alarm thresholds | `threshold`: vibration 150 / 300 mg; temperature **ambient + 3 / + 6 °C**. The ambient is measured in the first second after power-on, kept in RTC RAM across resets and sleep, and only ever lowered (so a warm start corrects itself, and a hot machine never raises it). `control_task.c: temp_learn_ambient()` | `ambient=22.95 C (measured)` → `22.65 (lowered)` → after deep sleep `22.65 (kept from power-on)` |
+| Warning and alarm thresholds | `threshold`: vibration 150 / 300 mg; temperature **ambient + 3 / + 6 °C**. The ambient is measured in the first second after power-on, kept in RTC RAM across resets and sleep, and only ever lowered, never below 5 °C (so a warm start corrects itself, a hot machine never raises it, and one wrong reading cannot pull it down for good). `analysis/ambient.c`, 10 host tests | `ambient=22.95 C (measured)` → `22.65 (lowered)` → after deep sleep `22.65 (kept from power-on)` |
 | Spike ≤ 20 ms ignored, > 200 ms triggers | The level changes only when its timer passes `APP_QUALIFY_MS` = 200 ms (the 5th 50 ms window). | host test: 20 ms spike at 3000 mg → no change, 250 ms → ALARM at 201 ms; bench 200 ms |
 | No flicker (hysteresis) | Separate on/off levels: vibration 150/120 and 300/250 mg; temperature +3/+2 and +6/+5 °C | finger test: WARNING on at 24.54 °C, off only at 23.29 °C |
 
@@ -134,8 +134,8 @@ Rules worth knowing:
 
 | Requirement | How it is built | Proof |
 |---|---|---|
-| Green = alive, steady slow blink | `indicator`: 500 ms on / 500 ms off when active; a 100 ms flash every 2 s in standby | |
-| Yellow = warning; red fast blink in alarm, solid when acknowledged | `indicator`: red 100 ms on / 100 ms off in ALARM, solid in ALARM_ACK | |
+| Green = alive, steady slow blink | `indicator`: 500 ms on / 500 ms off when active; a 100 ms flash every 2 s in standby | 10 indicator host tests (every pattern by time); demo video |
+| Yellow = warning; red fast blink in alarm, solid when acknowledged | `indicator`: red 100 ms on / 100 ms off in ALARM, solid in ALARM_ACK | same host tests; demo video (finger test, shake, ACK) |
 | Blue brightness ∝ vibration | LEDC 5 kHz, 8 bit; duty = RMS above a 10 mg noise floor, full at 400 mg | rest duty 0, shaking 255 |
 | After a fault reboot, red flashes the reset-cause code | `hal_sys_reset_was_fault()` → `indicator_start_reset_code(esp_reset_reason)`: flashes 200 ms on / 300 ms off, then a 1 s pause | crash → 4 flashes (PANIC), hang → 6 flashes (TASK_WDT); no flashes after a power-on or software reset |
 
@@ -143,7 +143,7 @@ Rules worth knowing:
 
 | Requirement | How it is built | Proof |
 |---|---|---|
-| The last 64 timestamped events (state changes, buttons, exceedances, faults incl. I2C, sleep/wake, reboots) | `blackbox`: a ring of 64 × 8-byte records (t_ms, type, arg, aux) in a 532-byte store. The control task is the only writer. | 14 host tests (ring wrap, 64-entry limit) |
+| The last 64 timestamped events (state changes, buttons, exceedances, faults incl. I2C, sleep/wake, reboots) | `blackbox`: a ring of 64 × 8-byte records (t_ms, type, arg, aux) in a 532-byte store. The control task is the only writer. Faults: I2C read errors (the 1st and every 10th), and a sensor that does not come up at boot (`mpu6050 not started` / `bmp280 not started`). | 14 host tests (ring wrap, 64-entry limit) |
 | Survives reboot, crash and sleep; clean after power loss | The store sits in **RTC no-init RAM** (`hal_rtcmem`, ADR-002) with a magic word and **CRC-16** (written by hand, no `esp_rom_crc`). At boot, `blackbox_open()` keeps the log if it is valid and wipes it if not. | SW reset → `RESTORED count=15 boot=2`; USB unplugged 10 s → `FRESH (magic)`, only the reset entry |
 | Corrupted log detected, not shown | magic → CRC → index check | one flipped byte → `FRESH (crc)` |
 | First entry after every start = reset reason | `main.c` adds `RESET <reason>` before any task starts, plus the watchdog culprit when there is one | every dump starts with `RESET n` |
@@ -265,6 +265,11 @@ held at boot: mode=1 (consumed)                  ← the wake press does not als
 - **The vibration alarm is not latched** (a learner decision in T11). It ends 50–450 ms after the shaking stops, which is hard to acknowledge by hand. The temperature alarm stays on long enough. Latching it would be one FSM cell.
 - **This board loses RTC RAM on an EN reset** (RST button, flashing, sometimes opening the serial port). The black box survives software resets, crashes, watchdog resets and deep sleep, as §6 needs (ADR-002 amendment).
 - The full 10-minute soak ran on the firmware *before* the last two fixes (resume clock settle, BMP280 raw `0x80000` = 24.15 °C). Both fixes were then checked in short runs.
+- **A sensor stall that does not go away gives a reboot loop.** With the INT wire broken the MPU still answers at boot, so the sampler starts, gets no sample, and the watchdog resets the device about once a second, as §7 asks. Each reset adds a `RESET 6 culprit=sampler` record, so after a minute or two the black box holds only those. A limit ("after 3 watchdog resets in a row, run without vibration and show it") is not built.
+- **A reset in the middle of a black-box write loses the log.** `blackbox_add()` changes the record and then recomputes the CRC over the whole store (about 0.6 ms, ADR-002). A reset between the two (a watchdog reset caused by the *other* task, a brown-out) leaves a wrong CRC, and the next boot starts `FRESH (crc)`: corruption is detected, as §6 asks, but the history is gone. Two copies written in turn would close this gap.
+- **Black-box time stamps are 32-bit milliseconds since boot**: they wrap after 49.7 days of uptime without a reset. The LED patterns and timers are wrap-safe; only the printed `t=` starts again from 0.
+- **A missing sensor is not shown on an LED.** It is logged and written to the black box at boot, and the device runs on with the other signal; the green LED still blinks "alive".
+- **The temperature baseline never goes up** until power-off. A cold draught lowers it for good, and the room warming up by 3 °C afterwards reads as a warning.
 
 ## Hardware
 
@@ -291,3 +296,21 @@ idf.py set-target esp32s3 && idf.py build      # settings come from sdkconfig.de
 idf.py -p /dev/ttyACM0 flash monitor           # Ctrl+] to leave
 host_test/run_tests.sh --clean                 # in a shell WITHOUT the IDF environment
 ```
+
+Lint (clang-tidy with `.clang-tidy`; needs its own clang build folder, the result is in `warnings.txt`):
+
+```bash
+idf.py -B build_clang -D IDF_TOOLCHAIN=clang build
+idf.py -B build_clang clang-check --run-clang-tidy-options "-quiet"
+```
+
+## Repository layout
+
+| Path | What is in it |
+|---|---|
+| `main/` | `main.c` (boot, wiring), `sampler_task.c`, `control_task.c`, `buttons.c`, `app_config.h` (every tunable number), `board_pins.h` |
+| `components/board_hal/` | the only code that includes ESP-IDF drivers and system headers |
+| `components/mpu6050/`, `bmp280/` | register-level sensor drivers on top of `hal_i2c.h` |
+| `components/analysis/`, `bmp280_calc/`, `button_decoder/`, `monitor_fsm/`, `indicator/`, `blackbox/` | hardware-free logic, plain C11 |
+| `host_test/` | Unity tests for the logic, built with the PC's gcc |
+| `docs/` | ADRs, pin budget, FSM table, verification table, the learning log, per-task explainers |
