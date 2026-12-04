@@ -47,6 +47,54 @@ flowchart TB
 - **Logic components:** take plain values and return results. They have no ESP-IDF headers, so they compile and are tested on a PC. The build enforces this: a logic component has no `REQUIRES`.
 - **Decisions:** [docs/adr/](docs/adr/) (ADR-001…006, each with amendments from the bench). Device states: [docs/fsm.md](docs/fsm.md).
 
+## State machine
+
+The diagram shows only state changes. Every cell, including the ignored ones, is in [docs/fsm.md](docs/fsm.md). `lvl` is the level from the thresholds: N, W or A.
+
+```mermaid
+stateDiagram-v2
+    [*] --> SLEEP : power on
+    SLEEP --> NORMAL : BOOT
+    SLEEP --> STANDBY : WAKE (button)
+
+    NORMAL --> WARNING : lvl W
+    NORMAL --> ALARM : lvl A
+    NORMAL --> STANDBY : MODE short
+    NORMAL --> SLEEP : MODE hold > 2 s
+
+    WARNING --> NORMAL : lvl N
+    WARNING --> ALARM : lvl A
+    WARNING --> SLEEP : MODE hold > 2 s
+
+    ALARM --> ALARM_ACK : ACK
+    ALARM --> WARNING : lvl W
+    ALARM --> NORMAL : lvl N
+
+    ALARM_ACK --> NORMAL : lvl N
+    ALARM_ACK --> ALARM : lvl A
+
+    STANDBY --> NORMAL : MODE short
+    STANDBY --> WARNING : lvl W (back to 1 kHz)
+    STANDBY --> ALARM : lvl A (back to 1 kHz)
+    STANDBY --> SLEEP : MODE hold or 60 s idle
+```
+
+| State | Sampling | Green | Yellow | Red | Blue |
+|---|---|---|---|---|---|
+| NORMAL | 1 kHz | 500/500 ms | off | off | load |
+| WARNING | 1 kHz | 500/500 ms | **on** | off | load |
+| ALARM | 1 kHz, never sleeps | 500/500 ms | off | **100/100 ms blink** | load |
+| ALARM_ACK | 1 kHz | 500/500 ms | off | **solid** | load |
+| STANDBY | 10 Hz + light sleep | 100 ms flash every 2 s | off | off | off |
+| SLEEP | deep sleep, sensors asleep | off | off | off | off |
+
+Overlays on top of the states: after a fault reboot, red flashes the reset-cause code. While both buttons are held, yellow (3 s) and then red (6 s) show what releasing them will do.
+
+Rules worth knowing:
+- MODE short works only in NORMAL and STANDBY. An operator can't send an alarm to standby.
+- The alarm is not latched: an unacknowledged ALARM follows the level down.
+- ACK in NORMAL is ignored, but it is still written to the black box.
+
 ## Spec answers (§1–§9)
 
 ### §1 Measurement
@@ -86,8 +134,8 @@ flowchart TB
 
 | Requirement | How it is built | Proof |
 |---|---|---|
-| Green = alive, steady slow blink | `indicator`: 500/1000 ms active; a 100 ms flash every 2 s in standby | |
-| Yellow = warning; red fast blink in alarm, solid when acknowledged | `indicator`: red 100/200 ms in ALARM, on in ALARM_ACK | |
+| Green = alive, steady slow blink | `indicator`: 500 ms on / 500 ms off when active; a 100 ms flash every 2 s in standby | |
+| Yellow = warning; red fast blink in alarm, solid when acknowledged | `indicator`: red 100 ms on / 100 ms off in ALARM, solid in ALARM_ACK | |
 | Blue brightness ∝ vibration | LEDC 5 kHz, 8 bit; duty = RMS above a 10 mg noise floor, full at 400 mg | rest duty 0, shaking 255 |
 | After a fault reboot, red flashes the reset-cause code | `hal_sys_reset_was_fault()` → `indicator_start_reset_code(esp_reset_reason)`: flashes 200 ms on / 300 ms off, then a 1 s pause | crash → 4 flashes (PANIC), hang → 6 flashes (TASK_WDT); no flashes after a power-on or software reset |
 
@@ -126,6 +174,82 @@ flowchart TB
 | Button → LED, standby | ≤ 50 ms | **≤ 7.7 ms** (22 presses) |
 | Sample interval jitter | ±50 µs | **991–1003 µs** (timestamps taken in the ISR) |
 | Free heap does not drop over 10 min | flat | **372 916 B** at 60, 600 and 660 s; tasks and queues are created once at boot, no `malloc` after that |
+
+## Log evidence
+
+Real serial output from the bench on 2026-12-04 (T17/T18 captures, current firmware unless noted). The `I (ms)` stamp is the FreeRTOS tick, which falls behind during light sleep. `t=` is the µs clock in ms and is the real time. The `←` notes are added here; they are not in the log.
+
+**Boot: reset reason first, then the black box, then the sampler** (§6)
+```
+I (256) boot: reset_reason=1 (POWERON)
+W (266) blackbox: FRESH (magic)                       ← power was off: RTC RAM is garbage, start clean
+I (268) blackbox: size=532 of 600 bytes at 0x50000034
+I (274) blackbox: + RESET 1 (POWERON)                 ← first entry = reset reason
+I (436) sampler: core=1 prio=10, edge ISR on GPIO10
+```
+
+**1 kHz sampling, every second plus the whole-run totals** (§1, §9)
+```
+I (64526) sampler: samples=1002 lost=0 ovr=0 i2c_err=0 no_int=0 dt_min=994 dt_max=1000 read_max=448 lat_avg=12
+I (64530) sampler: run: samples=61319 lost=0 i2c_err=0 no_int=0 temp_err=0 dt_min=993 dt_max=1001 dt_max_at_s=6 resumes=5
+```
+After 5 standby round trips: nothing lost, and every interval was within 993–1001 µs (limit 950–1050).
+
+**Vibration: qualified level → alarm → ACK → back to normal** (§2, §3, §4, §9)
+```
+I (343064) control: level vib NORMAL->ALARM t=379863 value=771 mg          ← RMS above 300 mg for > 200 ms
+I (343065) control: state NORMAL->ALARM ev=LEVEL_CHANGED(A) t=379863       ← red fast blink
+I (345175) control: btn ACK_PRESS t=381973 state=ALARM->ALARM_ACK lat_us=8385 isr_us=7000   ← contact → LED 8.4 ms
+I (345185) control: state ALARM->ALARM_ACK ev=ACK_PRESS t=381973           ← red solid
+I (347357) control: level vib ALARM->WARNING t=384157 value=91 mg          ← below 250 mg (alarm off), hysteresis
+I (347507) control: level vib WARNING->NORMAL t=384306 value=51 mg         ← below 120 mg (warning off)
+I (347508) control: state ALARM_ACK->NORMAL ev=LEVEL_CHANGED(N) t=384306   ← acknowledged alarm returns to NORMAL
+I (348206) control: level vib NORMAL->WARNING t=385005 value=675 mg        ← new exceedance...
+I (348357) control: state WARNING->ALARM ev=LEVEL_CHANGED(A) t=385155       ← ...triggers the alarm again
+```
+
+**MODE short: active → standby, sensors to low power, light sleep 10×/s** (§8; soak firmware)
+```
+I (107407) mpu6050: pwr_mgmt_1=0x28 pwr_mgmt_2=0x87 int_enable=0x00        ← MPU cycle mode, gyros off
+I (107408) bmp280: mode=forced ctrl_meas=0x25 err=ESP_OK                   ← BMP280 forced mode
+I (107411) control: state NORMAL->STANDBY ev=MODE_SHORT t=107174
+I (107494) control: standby: cycles/s=10 i2c_err=0 resync=0 awake_max_us=7892 temp=19.55 | sleep: TIMER=10 ...  ← 10 samples, 10 light sleeps per second
+I (108027) control: standby: left, sampler resumed ok in 2173 us
+```
+
+**Alarm in standby: leaves standby at WARNING, then no sleep at all** (§8)
+```
+I (18823) control: standby: left, sampler resumed ok in 1990 us            ← finger on the BMP280: warning level
+I (18824) control: state STANDBY->WARNING ev=LEVEL_CHANGED(W) t=31378      ← back to 1 kHz, light sleep stops
+I (88056) control: level temp WARNING->ALARM t=100615 value=27.50 C
+I (93099) control: btn ACK_PRESS t=105657 state=ALARM->ALARM_ACK lat_us=8317 isr_us=7000
+```
+From here to the end of the capture there is no `standby:` / `sleep:` line.
+
+**MODE double press: black-box dump** (§4, §6; soak firmware)
+```
+I (174256) control: btn MODE_DOUBLE t=211055
+I (174257) control: black box: 64 entries, boot=1, sleep_cycles=0, oldest first
+I (174263) control: #0 boot=1 t=159413 STATE 0 4 (NORMAL)
+I (174268) control: #1 boot=1 t=161838 BUTTON 2 0 (MODE_PRESS)
+I (174284) control: #2 boot=1 t=162258 BUTTON 3 0 (MODE_SHORT)
+I (174284) control: #3 boot=1 t=162258 STATE 4 0 (STANDBY)
+```
+
+**Heap is flat over 10 minutes** (§9; soak firmware)
+```
+I (60291) status: uptime_s=60 free_heap=372916 min_free_heap=372916
+I (563265) status: uptime_s=600 free_heap=372916 min_free_heap=372916
+```
+
+**Watchdog, crash and deep sleep** (§7, §8; quoted from the T14 and T16 bench results in [docs/log.md](docs/log.md))
+```
+RESET 6 (TASK_WDT) culprit=control aux=0x0002    ← both buttons ~3 s: hang noticed after 997 ms, culprit named
+RESET 6 (TASK_WDT) culprit=sampler aux=0x0001    ← INT wire pulled: stalled sensor read noticed after ~0.95 s
+RESET 4 (PANIC)                                  ← both buttons ~6 s: abort(), then 4 red flashes
+SLEEP 0 1, RESET 8, WAKE 32 1, STATE STANDBY     ← black box across a deep sleep: sleep, wake reset, WAKE (MODE pin), cycle count kept
+held at boot: mode=1 (consumed)                  ← the wake press does not also toggle the mode
+```
 
 ## Known limits (honest list)
 
