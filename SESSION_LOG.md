@@ -41,7 +41,7 @@ Keep **Current state** short and up to date. Add new entries at the top of **His
 - Recall skipped (deferred). Prediction: worst dt_max "very low, pass" → right for steady state, wrong after resumes (1051-1053, once 4998/4 lost).
 - Learner's decisions: (a) fix the boot latch, (a) 30 ms clock settle, (a) 2-min standby alarm test instead of skipping; skipped the full re-soak on the final firmware. All code + flashing by Claude on request.
 - Test-procedure finding: all 24 ACKs in soak 1 landed 40-150 ms after the vibration alarm had ended (non-latched); temperature alarm used for ACK instead.
-- One capture lost by Claude (stray capture process sharing the port), told the user. clang-tidy 0 project findings. Log approved; committed + pushed.
+- One capture lost by Claude (stray capture process sharing the port), told the user. clang-tidy 0 project findings. Log approved; committed + pushed f86224e.
 
 ### 2026-11-30 — T16 (closed)
 - Learner asked "implement for me" straight after the brief (prediction skipped). All code + flashing by Claude.
