@@ -41,7 +41,7 @@ Keep **Current state** short and up to date. Add new entries at the top of **His
 ### 2026-12-04 — T18 (docs done, questions open)
 - Prediction fresh clone "builds clean" → right. README drafted by Claude on request, then rewritten for a 15-20 min teacher review (user's request).
 - Debugging: BMP280 temp_err → wiggle test (0) → plastic vs skin (errors with plastic) → pattern 24.07-24.23 °C → raw 0x80000 = 24.15 °C. Two wrong hypotheses by Claude before the data pointed at it.
-- User skipped the retrospective/CQ questions for now ("we do it separately").
+- User skipped the retrospective/CQ questions for now ("we do it separately"). Committed + pushed 8d61204 (docs, BMP fix) and c70ebc7 (README state diagram + log evidence).
 
 ### 2026-12-04 — T17 (closed)
 - Recall skipped (deferred). Prediction: worst dt_max "very low, pass" → right for steady state, wrong after resumes (1051-1053, once 4998/4 lost).
